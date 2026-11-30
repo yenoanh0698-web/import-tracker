@@ -1,0 +1,1959 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Import Tracker – Quản lý Hồ sơ Nhập khẩu & Công bố Sản phẩm</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="css/app.css" />
+  <script src="https://accounts.google.com/gsi/client" async defer></script>
+</head>
+<body>
+<div id="app" v-cloak>
+
+  <!-- 1. MÀN HÌNH TẢI -->
+  <div v-if="booting" class="loading-screen">
+    <div class="center stack">
+      <div class="spinner" style="width:28px;height:28px"></div>
+      <div>Đang kết nối dữ liệu...</div>
+    </div>
+  </div>
+
+  <!-- 2. MÀN HÌNH ĐĂNG NHẬP GOOGLE (khi đã cấu hình API_URL) -->
+  <div v-else-if="needsLogin" class="login">
+    <div class="login-card stack">
+      <div class="brand-logo">IT</div>
+      <h1>Import Tracker</h1>
+      <p class="muted">Hệ thống theo dõi tiến độ hồ sơ nhập khẩu & đăng ký sản phẩm. Vui lòng đăng nhập bằng Gmail được cấp quyền.</p>
+      <div id="google-signin-btn" style="display:flex;justify-content:center;min-height:44px"></div>
+      <div v-if="busy" class="muted small"><span class="spinner"></span> Đang xác thực...</div>
+      <div v-if="loginError" class="errbox small" style="text-align:left">{{ loginError }}</div>
+      <div class="small muted">Chỉ các Gmail được Quản trị viên chỉ định mới truy cập được dữ liệu.</div>
+    </div>
+  </div>
+
+  <!-- 3. GIAO DIỆN CHÍNH -->
+  <div v-else class="app">
+
+    <!-- SIDEBAR -->
+    <aside class="sidebar" :class="{ open: sidebarOpen }">
+      <div class="brand">
+        <div class="brand-logo">IT</div>
+        <div>
+          <b>Import Tracker</b>
+          <span>Theo dõi hồ sơ & TCCS</span>
+        </div>
+      </div>
+
+      <nav class="nav">
+        <div class="nav-sec">Tổng quan & Tác nghiệp</div>
+        <a href="#/overview" :class="{ active: route.page === 'overview' }" @click.prevent="go('#/overview')">
+          <span class="ico">📊</span> Overview
+        </a>
+        <a href="#/shipments" :class="{ active: route.page === 'shipments' || route.page === 'shipmentDetail' }" @click.prevent="go('#/shipments')">
+          <span class="ico">📦</span> Hồ sơ đang xử lý
+          <span class="count" :class="{ red: errorShipments.length > 0 }">{{ activeShipments.length }}</span>
+        </a>
+        <a href="#/archive" :class="{ active: route.page === 'archive' }" @click.prevent="go('#/archive')">
+          <span class="ico">🗂️</span> Lưu trữ (Complete)
+          <span class="count">{{ archivedShipments.length }}</span>
+        </a>
+
+        <div class="nav-sec">Danh mục quản lý</div>
+        <a href="#/companies" :class="{ active: route.page === 'companies' || route.page === 'companyDetail' }" @click.prevent="go('#/companies')">
+          <span class="ico">🏢</span> Công ty & TCCS
+          <span v-if="expiringProducts.length" class="count red" title="Sản phẩm sắp/đã hết hạn TCCS">{{ expiringProducts.length }}</span>
+          <span v-else class="count">{{ companies.length }}</span>
+        </a>
+        <a v-if="me && me.role === 'admin'" href="#/credentials" :class="{ active: route.page === 'credentials' }" @click.prevent="go('#/credentials')">
+          <span class="ico">🔐</span> Thông tin đăng nhập
+          <span class="count">{{ vaultUnlocked ? '🔓' : '🔒' }}</span>
+        </a>
+        <a href="#/regulations" :class="{ active: route.page === 'regulations' }" @click.prevent="go('#/regulations')">
+          <span class="ico">📜</span> Quy chuẩn kỹ thuật
+          <span class="count">{{ regulations.length }}</span>
+        </a>
+
+        <template v-if="me && me.role === 'admin'">
+          <div class="nav-sec">Hệ thống</div>
+          <a href="#/settings" :class="{ active: route.page === 'settings' }" @click.prevent="go('#/settings')">
+            <span class="ico">⚙️</span> Cài đặt & Phân quyền
+          </a>
+        </template>
+      </nav>
+
+      <div class="side-user" v-if="me">
+        <div class="avatar">{{ (me.name || me.email || 'U').slice(0, 1).toUpperCase() }}</div>
+        <div class="who">
+          <b :title="me.email">{{ me.name || me.email }}</b>
+          <span>{{ roleLabels[me.role] || me.role }}</span>
+        </div>
+        <button v-if="!isDemo" class="btn xs ghost" style="color:#cbd5e1" @click="logout" title="Đăng xuất">Thoát</button>
+      </div>
+    </aside>
+
+    <!-- MAIN AREA -->
+    <div class="main">
+      <!-- Topbar trên điện thoại -->
+      <div class="topbar">
+        <button @click="sidebarOpen = !sidebarOpen">☰</button>
+        <b>Import Tracker</b>
+      </div>
+
+      <!-- Thanh thông báo Chế độ Demo + Chuyển nhanh 3 vai trò -->
+      <div v-if="isDemo" class="demo-banner row between wrap" style="justify-content:center;gap:12px">
+        <span>⚡ <b>Chế độ Demo trên trình duyệt</b> (chưa gắn Google Sheets API — xem <code>HUONG_DAN_TRIEN_KHAI.md</code> để nối Google Drive của bạn).</span>
+        <span class="row">
+          <span>Xem thử vai trò:</span>
+          <select class="i" style="width:auto;padding:3px 8px;font-size:12px" :value="demoRole" @change="switchDemoRole($event.target.value)">
+            <option value="admin">Admin (Toàn quyền)</option>
+            <option value="editor">Editor (Gmail chỉ định)</option>
+            <option value="viewer">Đối tác – Vinova (Chỉ xem)</option>
+          </select>
+          <button class="btn xs" @click="resetDemo">Khôi phục mẫu</button>
+        </span>
+      </div>
+
+      <main class="content">
+
+        <!-- ===============================================================
+             PAGE 1: OVERVIEW (DASHBOARD)
+             =============================================================== -->
+        <section v-if="route.page === 'overview'">
+          <div class="page-head">
+            <div>
+              <h1>Overview – Tổng quan tiến độ hồ sơ</h1>
+              <div class="sub">Tập trung theo dõi các lô đang trong quá trình nhập khẩu / đăng ký & cảnh báo hạn TCCS</div>
+            </div>
+            <div class="row" v-if="canEdit">
+              <button class="btn primary" @click="openCreateShipmentModal('', 'import')">+ Tạo hồ sơ mới</button>
+            </div>
+          </div>
+
+          <!-- Thanh việc cần chú ý ngay -->
+          <div class="alerts">
+            <div v-if="expiringProducts.length" class="alert-chip red" @click="go('#/companies')">
+              🔴 {{ expiringProducts.length }} sản phẩm TCCS sắp hết hạn (≤ 3 tháng) / đã hết hạn
+            </div>
+            <div v-if="errorShipments.length" class="alert-chip orange" @click="shOnlyIssues = true; go('#/shipments')">
+              ⚠️ {{ errorShipments.length }} lô hàng đang có lỗi chứng từ cần xử lý
+            </div>
+            <div v-if="overdueShipments.length" class="alert-chip red" @click="shOnlyIssues = true; go('#/shipments')">
+              ⏰ {{ overdueShipments.length }} lô quá hạn deadline
+            </div>
+            <div v-if="!expiringProducts.length && !errorShipments.length && !overdueShipments.length" class="alert-chip green">
+              ✅ Không có hồ sơ trễ hạn hay TCCS sắp hết hạn hôm nay
+            </div>
+          </div>
+
+          <!-- Các thẻ điều hướng chính (bấm vào mới mở chi tiết) -->
+          <div class="grid g3 mb">
+            <a class="tile" href="#/companies" @click.prevent="go('#/companies')">
+              <div class="t-ico" style="background:#dbeafe;color:#1d4ed8">🏢</div>
+              <div>
+                <div class="t-num">{{ companies.length }}</div>
+                <div class="t-lbl">Công ty & Sản phẩm</div>
+                <div class="t-sub">{{ products.length }} sản phẩm đăng ký · Bấm để quản lý chi tiết →</div>
+              </div>
+            </a>
+
+            <a class="tile" href="#/shipments" @click.prevent="shType='import'; shOnlyIssues=false; go('#/shipments')">
+              <div class="t-ico" style="background:#e0f2fe;color:#0369a1">🚢</div>
+              <div>
+                <div class="t-num">{{ activeImportCount }}</div>
+                <div class="t-lbl">Hồ sơ Nhập khẩu đang xử lý</div>
+                <div class="t-sub">Bảng kéo thả Kanban & Checklist đối chiếu →</div>
+              </div>
+            </a>
+
+            <a class="tile" href="#/shipments" @click.prevent="shType='domestic'; shOnlyIssues=false; go('#/shipments')">
+              <div class="t-ico" style="background:#ede9fe;color:#6d28d9">🏭</div>
+              <div>
+                <div class="t-num">{{ activeDomesticCount }}</div>
+                <div class="t-lbl">Hồ sơ Sản xuất trong nước</div>
+                <div class="t-sub">Chuẩn bị HS → Hợp quy → MSTN → TCCS →</div>
+              </div>
+            </a>
+
+            <a v-if="me && me.role === 'admin'" class="tile" href="#/credentials" @click.prevent="go('#/credentials')">
+              <div class="t-ico" style="background:#fef3c7;color:#b45309">🔐</div>
+              <div>
+                <div class="t-num">{{ vaultUnlocked ? 'Đã mở' : 'Đang khóa' }}</div>
+                <div class="t-lbl">Thông tin đăng nhập</div>
+                <div class="t-sub">Kho tài khoản mã hóa AES-256 theo công ty →</div>
+              </div>
+            </a>
+
+            <a class="tile" href="#/archive" @click.prevent="go('#/archive')">
+              <div class="t-ico" style="background:#dcfce7;color:#15803d">🗂️</div>
+              <div>
+                <div class="t-num">{{ archivedShipments.length }}</div>
+                <div class="t-lbl">Lưu trữ (Complete)</div>
+                <div class="t-sub">Tra cứu, trích xuất Excel/PDF các lô đã xong →</div>
+              </div>
+            </a>
+
+            <a class="tile" href="#/regulations" @click.prevent="go('#/regulations')">
+              <div class="t-ico" style="background:#f1f5f9;color:#334155">📜</div>
+              <div>
+                <div class="t-num">{{ regulations.length }}</div>
+                <div class="t-lbl">Quy chuẩn kỹ thuật (QCVN)</div>
+                <div class="t-sub">Danh mục QCVN BNNMT / BNNPTNT →</div>
+              </div>
+            </a>
+          </div>
+
+          <!-- Báo cáo SL hồ sơ của các công ty & Tiến độ giai đoạn -->
+          <div class="grid g2">
+            <div class="card">
+              <div class="card-head">
+                <h2>📈 Báo cáo số lượng hồ sơ theo Công ty</h2>
+                <div class="row">
+                  <select class="i" style="width:auto;padding:5px 8px" v-model="ovType">
+                    <option value="all">Tất cả loại</option>
+                    <option value="import">Chỉ Nhập khẩu</option>
+                    <option value="domestic">Chỉ Trong nước</option>
+                  </select>
+                  <select class="i" style="width:auto;padding:5px 8px" v-model="ovPeriod">
+                    <option value="all">Toàn thời gian</option>
+                    <option value="year">Năm nay</option>
+                    <option value="quarter">Quý này</option>
+                    <option value="month">Tháng này</option>
+                  </select>
+                </div>
+              </div>
+              <div class="card-body stack">
+                <div v-if="!overviewCompanyStats.length" class="empty">Chưa có dữ liệu công ty.</div>
+                <div v-for="row in overviewCompanyStats" :key="row.id" style="cursor:pointer" @click="go('#/companies/' + row.id)">
+                  <div class="row between small" style="margin-bottom:4px">
+                    <b>{{ row.name }}</b>
+                    <span>
+                      <span class="badge blue">{{ row.active }} đang chạy</span>
+                      <span class="badge green" style="margin-left:4px">{{ row.done }} hoàn tất</span>
+                      <b style="margin-left:6px">Tổng: {{ row.total }}</b>
+                    </span>
+                  </div>
+                  <div class="prog lg">
+                    <div :style="{ width: row.pct + '%', background: row.active ? '#2563eb' : '#16a34a' }"></div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-head">
+                <h2>🚢 Phân bố lô Nhập khẩu đang xử lý theo giai đoạn</h2>
+                <button class="btn sm" @click="shType='import'; go('#/shipments')">Mở Kanban →</button>
+              </div>
+              <div class="card-body stack">
+                <div v-for="st in overviewStageStats" :key="st.id" class="row between" style="padding:6px 0;border-bottom:1px solid var(--line)">
+                  <div class="row">
+                    <span class="dot" :style="{ background: st.color }"></span>
+                    <span>{{ st.name }}</span>
+                  </div>
+                  <span class="badge" :class="st.count ? 'blue' : 'gray'">{{ st.count }} lô</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Bảng cảnh báo TCCS sắp hết hạn / đã hết hạn -->
+          <div class="card mt">
+            <div class="card-head">
+              <h2>🔴 Cảnh báo hạn TCCS (≤ 3 tháng trước mốc 5 năm hoặc đã hết hạn)</h2>
+              <span class="muted small">Hệ thống tự gửi email lúc 8:00 sáng ở các mốc 90 / 30 / 7 ngày & khi hết hạn</span>
+            </div>
+            <div class="tbl-wrap">
+              <table class="tbl">
+                <thead>
+                  <tr>
+                    <th>Công ty</th>
+                    <th>Sản phẩm</th>
+                    <th>MSTN</th>
+                    <th>Ngày công bố TCCS</th>
+                    <th>Ngày hết hạn (+5 năm)</th>
+                    <th>Trạng thái</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr v-if="!expiringProducts.length">
+                    <td colspan="6" class="empty">Tất cả sản phẩm đăng ký đều còn hạn TCCS trên 3 tháng.</td>
+                  </tr>
+                  <tr v-for="p in expiringProducts" :key="p.id" class="click danger" @click="go('#/companies/' + p.companyId)">
+                    <td><b>{{ p._companyName }}</b></td>
+                    <td><b>{{ p.name }}</b></td>
+                    <td>{{ p.mstn || '—' }}</td>
+                    <td>{{ fmtDate(p.tccsDate) }}</td>
+                    <td><b>{{ fmtDate(p._tccs.expiry) }}</b></td>
+                    <td>
+                      <span class="badge red">
+                        🔴 {{ p._tccs.daysLeft < 0 ? ('Đã quá hạn ' + (-p._tccs.daysLeft) + ' ngày') : ('Sắp hết hạn – còn ' + p._tccs.daysLeft + ' ngày') }}
+                      </span>
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- ===============================================================
+             PAGE 2: DANH SÁCH CÔNG TY
+             =============================================================== -->
+        <section v-else-if="route.page === 'companies'">
+          <div class="page-head">
+            <div>
+              <h1>Quản lý Công ty</h1>
+              <div class="sub">Chọn công ty để xem thông tin đã lưu, danh mục sản phẩm đăng ký (MSTN / TCCS) và các lô hàng</div>
+            </div>
+            <div class="row">
+              <div class="search">
+                <input class="i" v-model="coSearch" placeholder="Tìm tên công ty, MST, danh mục..." style="width:250px" />
+              </div>
+              <button v-if="canEdit" class="btn primary" @click="openCompanyModal(null)">+ Tạo công ty mới</button>
+            </div>
+          </div>
+
+          <div class="grid g3">
+            <div v-for="co in filteredCompanies" :key="co.id" class="card co-card stack" @click="go('#/companies/' + co.id)">
+              <div class="row between top">
+                <div class="row">
+                  <div class="co-logo">{{ co.name.slice(0, 1).toUpperCase() }}</div>
+                  <div>
+                    <h2>{{ co.name }}</h2>
+                    <div class="small muted">{{ co.taxCode ? ('MST: ' + co.taxCode) : 'Chưa cập nhật MST' }}</div>
+                  </div>
+                </div>
+                <span v-if="companyStats(co.id).warnings" class="badge red">🔴 {{ companyStats(co.id).warnings }} TCCS</span>
+              </div>
+
+              <dl class="kv">
+                <dt>Địa chỉ</dt><dd>{{ co.address || '—' }}</dd>
+                <dt>Email / SĐT</dt><dd>{{ [co.email, co.phone].filter(Boolean).join(' · ') || '—' }}</dd>
+              </dl>
+
+              <div v-if="co.categories && co.categories.length" class="chips">
+                <span v-for="cat in co.categories" :key="cat" class="chip">{{ cat }}</span>
+              </div>
+
+              <div class="row between small muted" style="border-top:1px solid var(--line);padding-top:10px">
+                <span>{{ companyStats(co.id).products }} SP đăng ký</span>
+                <span><b>{{ companyStats(co.id).active }}</b> hồ sơ đang chạy →</span>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ===============================================================
+             PAGE 2B: CHI TIẾT CÔNG TY & SẢN PHẨM ĐĂNG KÝ (MSTN / TCCS)
+             =============================================================== -->
+        <section v-else-if="route.page === 'companyDetail'">
+          <div v-if="!curCompany" class="card card-pad empty">
+            Không tìm thấy công ty. <a href="#/companies">Quay lại danh sách</a>
+          </div>
+          <template v-else>
+            <div class="page-head">
+              <div>
+                <div class="small muted"><a href="#/companies">← Danh sách công ty</a></div>
+                <h1>{{ curCompany.name }}</h1>
+              </div>
+              <div class="row wrap">
+                <button v-if="canEdit" class="btn" @click="openCompanyModal(curCompany)">✏️ Sửa thông tin công ty</button>
+                <button v-if="canEdit" class="btn primary" @click="openCreateShipmentModal(curCompany.id, 'import')">+ Tạo hồ sơ cho {{ curCompany.name }}</button>
+                <button v-if="isAdmin" class="btn danger" @click="deleteCompany(curCompany)">Xóa</button>
+              </div>
+            </div>
+
+            <!-- Khối thông tin công ty tự động hiển thị -->
+            <div class="card card-pad mb">
+              <div class="grid g2">
+                <dl class="kv">
+                  <dt>Tên công ty</dt><dd><b>{{ curCompany.name }}</b></dd>
+                  <dt>Mã số thuế</dt><dd>{{ curCompany.taxCode || '—' }}</dd>
+                  <dt>Địa chỉ</dt><dd>{{ curCompany.address || '—' }}</dd>
+                </dl>
+                <dl class="kv">
+                  <dt>Email</dt><dd>{{ curCompany.email || '—' }}</dd>
+                  <dt>Số điện thoại</dt><dd>{{ curCompany.phone || '—' }}</dd>
+                  <dt>Người liên hệ</dt><dd>{{ curCompany.contact || '—' }}</dd>
+                </dl>
+              </div>
+              <div class="mt-s">
+                <span class="small muted">Danh mục sản phẩm con: </span>
+                <span v-if="!curCompany.categories || !curCompany.categories.length" class="small muted">Chưa khai báo</span>
+                <span v-for="cat in (curCompany.categories || [])" :key="cat" class="chip" style="margin-right:6px">{{ cat }}</span>
+              </div>
+            </div>
+
+            <!-- Tabs con của công ty -->
+            <div class="tabs">
+              <button :class="{ on: coTab === 'products' }" @click="coTab = 'products'">
+                📋 Sản phẩm đăng ký ({{ curCompanyProducts.length }})
+              </button>
+              <button :class="{ on: coTab === 'active' }" @click="coTab = 'active'">
+                📦 Hồ sơ đang xử lý ({{ curCompanyActiveShipments.length }})
+              </button>
+              <button :class="{ on: coTab === 'archive' }" @click="coTab = 'archive'">
+                🗂️ Hồ sơ đã hoàn tất ({{ curCompanyArchivedShipments.length }})
+              </button>
+              <button v-if="isAdmin" :class="{ on: coTab === 'credentials' }" @click="credCompanyFilter = curCompany.id; go('#/credentials')">
+                🔐 Thông tin đăng nhập →
+              </button>
+            </div>
+
+            <!-- Tab SP đăng ký -->
+            <div v-if="coTab === 'products'" class="card">
+              <div class="card-head">
+                <div>
+                  <h2>Danh sách Sản phẩm đăng ký (MSTN & TCCS)</h2>
+                  <div class="small muted">Ngày hết hạn TCCS tự tính = Ngày công bố TCCS + 5 năm (báo đỏ khi còn ≤ 3 tháng)</div>
+                </div>
+                <div class="row">
+                  <button v-if="curCompanyProducts.length" class="btn sm" @click="exportCompanyProducts(curCompanyProducts)">⬇️ Xuất Excel</button>
+                  <button v-if="canEdit" class="btn sm primary" @click="openProductModal(null, curCompany.id)">+ Thêm sản phẩm đăng ký</button>
+                </div>
+              </div>
+              <div class="tbl-wrap">
+                <table class="tbl">
+                  <thead>
+                    <tr>
+                      <th>Mã số tiếp nhận (MSTN)</th>
+                      <th>Sản phẩm</th>
+                      <th>Hình thức</th>
+                      <th>Ngày đăng ký MSTN</th>
+                      <th>Ngày công bố TCCS</th>
+                      <th>Ngày hết hạn TCCS (+5 năm)</th>
+                      <th>Trạng thái TCCS</th>
+                      <th>Quy chuẩn / TCCS số</th>
+                      <th v-if="canEdit"></th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr v-if="!curCompanyProducts.length">
+                      <td :colspan="canEdit ? 9 : 8" class="empty">Chưa có sản phẩm đăng ký nào cho công ty này.</td>
+                    </tr>
+                    <tr v-for="p in curCompanyProducts" :key="p.id" :class="{ danger: p._tccs.level === 'warn' || p._tccs.level === 'expired' }">
+                      <td><b>{{ p.mstn || '—' }}</b></td>
+                      <td>
+                        <b>{{ p.name }}</b>
+                        <div v-if="p.manufacturer || p.origin" class="small muted">{{ [p.manufacturer, p.origin].filter(Boolean).join(' · ') }}</div>
+                      </td>
+                      <td>{{ p.form || '—' }}</td>
+                      <td>{{ fmtDate(p.mstnDate) || '—' }}</td>
+                      <td>{{ fmtDate(p.tccsDate) || '—' }}</td>
+                      <td><b>{{ fmtDate(p._tccs.expiry) || '—' }}</b></td>
+                      <td>
+                        <span v-if="p._tccs.level === 'ok'" class="badge green">🟢 Còn hạn ({{ p._tccs.daysLeft }} ngày)</span>
+                        <span v-else-if="p._tccs.level === 'warn'" class="badge red">🔴 Sắp hết hạn (còn {{ p._tccs.daysLeft }} ngày)</span>
+                        <span v-else-if="p._tccs.level === 'expired'" class="badge red">🔴 Đã hết hạn ({{ -p._tccs.daysLeft }} ngày)</span>
+                        <span v-else class="badge gray">Chưa nhập ngày TCCS</span>
+                      </td>
+                      <td class="small">
+                        <div>{{ regCode(p.regulationId) }}</div>
+                        <div class="muted">{{ p.note }}</div>
+                      </td>
+                      <td v-if="canEdit" class="nowrap right">
+                        <button class="btn xs" @click="openProductModal(p)">Sửa</button>
+                        <button class="btn xs danger" style="margin-left:4px" @click="deleteProduct(p)">Xóa</button>
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            <!-- Tab Hồ sơ đang xử lý / đã lưu trữ của công ty -->
+            <div v-else class="card">
+              <div class="tbl-wrap">
+                <table class="tbl">
+                  <thead>
+                    <tr>
+                      <th>Mã hồ sơ</th>
+                      <th>Loại</th>
+                      <th>Tên lô / Sản phẩm</th>
+                      <th>Giai đoạn</th>
+                      <th>Tiến độ Checklist</th>
+                      <th>Cập nhật</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr v-if="!(coTab === 'active' ? curCompanyActiveShipments : curCompanyArchivedShipments).length">
+                      <td colspan="6" class="empty">Chưa có hồ sơ nào trong mục này.</td>
+                    </tr>
+                    <tr v-for="s in (coTab === 'active' ? curCompanyActiveShipments : curCompanyArchivedShipments)"
+                        :key="s.id" class="click" @click="go('#/shipments/' + s.id)">
+                      <td><b style="color:var(--primary)">{{ s.code }}</b></td>
+                      <td><span class="badge" :class="s.type === 'domestic' ? 'purple' : 'blue'">{{ typeLabels[s.type] }}</span></td>
+                      <td><b>{{ s.title }}</b></td>
+                      <td><span class="badge gray"><span class="dot" :style="{ background: stageColor(s) }"></span>{{ stageName(s) }}</span></td>
+                      <td style="min-width:140px">
+                        <div class="small">{{ checklistProgress(s).ok }}/{{ checklistProgress(s).total }} mục đạt ({{ checklistProgress(s).pct }}%)</div>
+                        <div class="prog"><div :style="{ width: checklistProgress(s).pct + '%' }"></div></div>
+                      </td>
+                      <td class="small muted">{{ fmtDate((s.updatedAt || '').slice(0, 10)) }}</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </template>
+        </section>
+
+        <!-- ===============================================================
+             PAGE 3: THÔNG TIN ĐĂNG NHẬP (ZERO-KNOWLEDGE VAULT - ADMIN ONLY)
+             =============================================================== -->
+        <section v-else-if="route.page === 'credentials'">
+          <div class="page-head">
+            <div>
+              <h1>🔐 Quản lý Thông tin đăng nhập theo Công ty</h1>
+              <div class="sub">Bảo vệ bằng mã hóa đầu-cuối AES-256-GCM (PBKDF2 600.000 vòng) — Master Password không bao giờ lưu trên máy chủ hay mã nguồn</div>
+            </div>
+            <div class="row" v-if="vaultReady && vaultUnlocked">
+              <button class="btn" @click="openRekeyModal">🔑 Đổi Master Password</button>
+              <button class="btn" @click="lockVaultNow">🔒 Khóa ngay</button>
+              <button class="btn primary" @click="openCredModal(null)">+ Thêm tài khoản</button>
+            </div>
+          </div>
+
+          <!-- Trạng thái 1: Chưa tạo kho -->
+          <div v-if="!vaultReady" class="card card-pad" style="max-width:560px;margin:0 auto">
+            <h2>Thiết lập Master Password lần đầu</h2>
+            <div class="warnbox mt-s small">
+              <b>Lưu ý quan trọng:</b> Mật khẩu các trang web sẽ được mã hóa trực tiếp trên trình duyệt bằng Master Password này. Kể cả người có file Google Sheets hay source code cũng chỉ thấy chuỗi mã hóa vô nghĩa. <b>Nếu quên Master Password sẽ không thể khôi phục</b> — hãy lưu giữ cẩn thận.
+            </div>
+            <form class="stack mt" @submit.prevent="setupVaultSubmit">
+              <div>
+                <label class="f req">Master Password mới (tối thiểu 8 ký tự)</label>
+                <input type="password" class="i" v-model="vaultSetupForm.pw" autocomplete="new-password" required />
+                <div class="hint">Độ mạnh mật khẩu: {{ ['Rất yếu','Yếu','Trung bình','Khá','Mạnh','Rất mạnh'][vaultPwStrength] }}</div>
+              </div>
+              <div>
+                <label class="f req">Nhập lại Master Password</label>
+                <input type="password" class="i" v-model="vaultSetupForm.pw2" autocomplete="new-password" required />
+              </div>
+              <button type="submit" class="btn primary" :disabled="saving">Khởi tạo Kho mật khẩu</button>
+            </form>
+          </div>
+
+          <!-- Trạng thái 2: Kho đang khóa -->
+          <div v-else-if="!vaultUnlocked" class="card card-pad" style="max-width:460px;margin:20px auto">
+            <h2>🔒 Kho mật khẩu đang khóa</h2>
+            <p class="muted small mt-s">Nhập Master Password để giải mã thông tin đăng nhập trên trình duyệt của bạn (tự động khóa lại sau 5 phút không thao tác).</p>
+            <form class="stack mt" @submit.prevent="unlockVaultSubmit">
+              <input type="password" class="i" v-model="vaultUnlockPw" placeholder="Nhập Master Password..." autofocus />
+              <button type="submit" class="btn primary" :disabled="busy">🔓 Mở khóa</button>
+            </form>
+          </div>
+
+          <!-- Trạng thái 3: Đã mở khóa -->
+          <div v-else class="card">
+            <div class="card-head">
+              <div class="row wrap">
+                <select class="i" style="width:220px" v-model="credCompanyFilter">
+                  <option value="">— Tất cả công ty —</option>
+                  <option v-for="c in companies" :key="c.id" :value="c.id">{{ c.name }}</option>
+                </select>
+                <div class="search">
+                  <input class="i" v-model="credSearch" placeholder="Tìm tên web, tài khoản..." style="width:240px" />
+                </div>
+              </div>
+              <span class="small muted">Clipboard tự xóa sau 30 giây khi copy mật khẩu</span>
+            </div>
+            <div class="tbl-wrap">
+              <table class="tbl">
+                <thead>
+                  <tr>
+                    <th>Công ty</th>
+                    <th>Tên Web / Cổng</th>
+                    <th>Link truy cập</th>
+                    <th>Tài khoản</th>
+                    <th>Mật khẩu</th>
+                    <th>Ghi chú</th>
+                    <th></th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr v-if="!filteredCredentials.length">
+                    <td colspan="7" class="empty">Chưa có tài khoản nào được lưu.</td>
+                  </tr>
+                  <tr v-for="c in filteredCredentials" :key="c.id">
+                    <td><b>{{ (companyMap[c.companyId] && companyMap[c.companyId].name) || 'Dùng chung' }}</b></td>
+                    <td><b>{{ c.siteName }}</b></td>
+                    <td>
+                      <a v-if="c.link" :href="c.link" target="_blank" rel="noopener">Mở trang ↗</a>
+                      <span v-else class="muted">—</span>
+                    </td>
+                    <td>
+                      <div class="row">
+                        <span class="pw">{{ (decryptedMap[c.id] && decryptedMap[c.id].username) || '' }}</span>
+                        <button v-if="decryptedMap[c.id] && decryptedMap[c.id].username" class="btn xs"
+                                @click="copySecret(decryptedMap[c.id].username, 'tài khoản', c.siteName, false)">Copy</button>
+                      </div>
+                    </td>
+                    <td>
+                      <div class="row">
+                        <span class="pw">{{ revealedMap[c.id] ? ((decryptedMap[c.id] && decryptedMap[c.id].password) || '') : '••••••••••' }}</span>
+                        <button class="btn xs" @click="toggleRevealPw(c)">{{ revealedMap[c.id] ? 'Ẩn' : 'Hiện' }}</button>
+                        <button class="btn xs" @click="copySecret(decryptedMap[c.id] && decryptedMap[c.id].password, 'mật khẩu', c.siteName, true)">Copy</button>
+                      </div>
+                    </td>
+                    <td class="small muted">{{ (decryptedMap[c.id] && decryptedMap[c.id].note) || '' }}</td>
+                    <td class="nowrap right">
+                      <button class="btn xs" @click="openCredModal(c)">Sửa</button>
+                      <button class="btn xs danger" style="margin-left:4px" @click="deleteCred(c)">Xóa</button>
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- ===============================================================
+             PAGE 4: HỒ SƠ ĐANG XỬ LÝ (KANBAN KÉO THẢ & BẢNG)
+             =============================================================== -->
+        <section v-else-if="route.page === 'shipments'">
+          <div class="page-head">
+            <div>
+              <h1>Quản lý Tiến độ Hồ sơ đang xử lý</h1>
+              <div class="sub">Kéo thả thẻ lô hàng giữa các bước để cập nhật tiến độ · Chuyển sang <b>Complete</b> sẽ tự đưa vào Lưu trữ</div>
+            </div>
+            <div class="row wrap">
+              <div class="seg">
+                <button :class="{ on: shType === 'import' }" @click="shType = 'import'; shStageFilter = ''">🚢 Nhập khẩu ({{ activeImportCount }})</button>
+                <button :class="{ on: shType === 'domestic' }" @click="shType = 'domestic'; shStageFilter = ''">🏭 Sản xuất trong nước ({{ activeDomesticCount }})</button>
+              </div>
+              <button v-if="canEdit" class="btn primary" @click="openCreateShipmentModal('', shType)">+ Tạo hồ sơ mới</button>
+            </div>
+          </div>
+
+          <!-- Bộ lọc & Đổi chế độ xem -->
+          <div class="card card-pad mb">
+            <div class="row between wrap">
+              <div class="row wrap">
+                <select class="i" style="width:190px" v-model="shCompanyFilter">
+                  <option value="">— Tất cả công ty —</option>
+                  <option v-for="c in companies" :key="c.id" :value="c.id">{{ c.name }}</option>
+                </select>
+                <select v-if="shView === 'table'" class="i" style="width:200px" v-model="shStageFilter">
+                  <option value="">— Tất cả giai đoạn —</option>
+                  <option v-for="st in curTypeStages.slice(0, -1)" :key="st.id" :value="st.id">{{ st.name }}</option>
+                </select>
+                <div class="search">
+                  <input class="i" v-model="shSearch" placeholder="Tìm mã lô, SP, Invoice, B/L, cửa khẩu..." style="width:260px" />
+                </div>
+                <label class="row small" style="cursor:pointer;user-select:none">
+                  <input type="checkbox" v-model="shOnlyIssues" /> Chỉ hiện lô có lỗi / quá hạn
+                </label>
+              </div>
+              <div class="row">
+                <button class="btn sm" @click="exportListExcel(filteredActiveShipments, 'Ho-so-dang-xu-ly.xls')">⬇️ Xuất Excel</button>
+                <div class="seg">
+                  <button :class="{ on: shView === 'kanban' }" @click="shView = 'kanban'">📋 Kanban</button>
+                  <button :class="{ on: shView === 'table' }" @click="shView = 'table'">📑 Bảng</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- CHẾ ĐỘ KANBAN KÉO THẢ -->
+          <div v-if="shView === 'kanban'" class="board">
+            <div v-for="(st, idx) in curTypeStages" :key="st.id"
+                 class="col"
+                 :class="{ over: dragOverStage === st.id, 'done-col': idx === curTypeStages.length - 1 }"
+                 @dragover.prevent="canEdit && (dragOverStage = st.id)"
+                 @dragleave="dragOverStage === st.id && (dragOverStage = '')"
+                 @drop.prevent="onDropStage(st)">
+              <div class="col-head">
+                <span class="dot" :style="{ background: st.color }"></span>
+                <span>{{ st.name }}</span>
+                <span v-if="idx < curTypeStages.length - 1" class="n">{{ cardsInStage(st.id).length }}</span>
+              </div>
+
+              <!-- Cột cuối Complete: thả vào để hoàn tất & chuyển Lưu trữ -->
+              <div v-if="idx === curTypeStages.length - 1" class="col-body">
+                <div>
+                  <div style="font-size:26px">✅</div>
+                  <b>Kéo thả vào đây khi hoàn tất</b>
+                  <div class="small" style="margin-top:4px">Hồ sơ sẽ chuyển sang tab Lưu trữ</div>
+                </div>
+              </div>
+
+              <!-- Các cột đang xử lý -->
+              <div v-else class="col-body">
+                <div v-for="s in cardsInStage(st.id)" :key="s.id"
+                     class="kcard"
+                     :class="{ dragging: draggingId === s.id, overdue: isOverdue(s) }"
+                     :style="{ borderLeftColor: isOverdue(s) ? 'var(--red)' : st.color }"
+                     :draggable="canEdit"
+                     @dragstart="onDragStart($event, s)"
+                     @dragend="onDragEnd"
+                     @click="go('#/shipments/' + s.id)">
+                  <div class="row between">
+                    <span class="code">{{ s.code }}</span>
+                    <span class="co">{{ (companyMap[s.companyId] && companyMap[s.companyId].name) || '' }}</span>
+                  </div>
+                  <div class="ttl">{{ s.title }}</div>
+                  <div v-if="s.items && s.items[0] && s.items[0].port" class="small muted">⚓ {{ s.items[0].port }}</div>
+
+                  <div style="margin-top:8px">
+                    <div class="row between small muted" style="margin-bottom:3px">
+                      <span>Checklist</span>
+                      <span>{{ checklistProgress(s).ok }}/{{ checklistProgress(s).total }} ({{ checklistProgress(s).pct }}%)</span>
+                    </div>
+                    <div class="prog"><div :style="{ width: checklistProgress(s).pct + '%' }"></div></div>
+                  </div>
+
+                  <div class="meta">
+                    <span v-if="shipmentIssueCount(s)" class="badge red">⚠️ {{ shipmentIssueCount(s) }} lỗi</span>
+                    <span v-if="s.docs && s.docs.eta" class="badge blue">ETA {{ fmtDate(s.docs.eta) }}</span>
+                    <span v-if="s.deadline" class="badge" :class="isOverdue(s) ? 'red' : 'gray'">
+                      {{ isOverdue(s) ? 'Quá hạn ' : 'Hạn ' }}{{ fmtDate(s.deadline) }}
+                    </span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- CHẾ ĐỘ BẢNG -->
+          <div v-else class="card">
+            <div class="tbl-wrap">
+              <table class="tbl">
+                <thead>
+                  <tr>
+                    <th>Mã hồ sơ</th>
+                    <th>Công ty</th>
+                    <th>Tên lô / Sản phẩm</th>
+                    <th>Giai đoạn</th>
+                    <th v-if="shType === 'import'">Contract / Invoice / B/L</th>
+                    <th v-else>MSTN / Ngày TCCS</th>
+                    <th>Checklist</th>
+                    <th>Lỗi phát sinh</th>
+                    <th>ETA / Deadline</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr v-if="!filteredActiveShipments.length">
+                    <td colspan="8" class="empty">Không có hồ sơ nào khớp bộ lọc hiện tại.</td>
+                  </tr>
+                  <tr v-for="s in filteredActiveShipments" :key="s.id" class="click" :class="{ warn: shipmentIssueCount(s) > 0 }" @click="go('#/shipments/' + s.id)">
+                    <td><b style="color:var(--primary)">{{ s.code }}</b></td>
+                    <td><b>{{ (companyMap[s.companyId] && companyMap[s.companyId].name) || '' }}</b></td>
+                    <td>
+                      <b>{{ s.title }}</b>
+                      <div v-if="s.items && s.items[0] && s.items[0].port" class="small muted">{{ s.items[0].port }}</div>
+                    </td>
+                    <td><span class="badge gray"><span class="dot" :style="{ background: stageColor(s) }"></span>{{ stageName(s) }}</span></td>
+                    <td v-if="shType === 'import'" class="small">
+                      <div v-if="s.docs && s.docs.contractNo">HĐ: {{ s.docs.contractNo }}</div>
+                      <div v-if="s.docs && s.docs.invoiceNo">INV: {{ s.docs.invoiceNo }}</div>
+                      <div v-if="s.docs && s.docs.blNo">B/L: {{ s.docs.blNo }}</div>
+                    </td>
+                    <td v-else class="small">
+                      <div>MSTN: {{ (s.docs && s.docs.mstn) || '—' }}</div>
+                      <div class="muted">TCCS: {{ fmtDate(s.docs && s.docs.tccsDate) || '—' }}</div>
+                    </td>
+                    <td style="min-width:120px">
+                      <div class="small">{{ checklistProgress(s).pct }}% ({{ checklistProgress(s).ok }}/{{ checklistProgress(s).total }})</div>
+                      <div class="prog"><div :style="{ width: checklistProgress(s).pct + '%' }"></div></div>
+                    </td>
+                    <td>
+                      <span v-if="shipmentIssueCount(s)" class="badge red">⚠️ {{ shipmentIssueCount(s) }} lỗi</span>
+                      <span v-else class="badge green">Ổn</span>
+                    </td>
+                    <td class="small">
+                      <div v-if="s.docs && s.docs.eta">ETA: {{ fmtDate(s.docs.eta) }}</div>
+                      <div v-if="s.deadline" :style="{ color: isOverdue(s) ? 'var(--red)' : 'inherit' }">Hạn: {{ fmtDate(s.deadline) }}</div>
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- ===============================================================
+             PAGE 4B: CHI TIẾT HỒ SƠ (NHẬP KHẨU / SẢN XUẤT TRONG NƯỚC)
+             =============================================================== -->
+        <section v-else-if="route.page === 'shipmentDetail'">
+          <div v-if="!curShipment" class="card card-pad empty">
+            Không tìm thấy hồ sơ. <a href="#/shipments">Quay lại danh sách</a>
+          </div>
+          <template v-else>
+            <!-- Đầu trang -->
+            <div class="page-head no-print">
+              <div>
+                <div class="small muted">
+                  <a :href="curShipment.status === 'done' ? '#/archive' : '#/shipments'">← {{ curShipment.status === 'done' ? 'Lưu trữ' : 'Hồ sơ đang xử lý' }}</a>
+                  · <span class="badge" :class="curShipment.type === 'domestic' ? 'purple' : 'blue'">{{ typeLabels[curShipment.type] }}</span>
+                  <span v-if="curShipment.status === 'done'" class="badge green" style="margin-left:6px">✅ Đã hoàn tất {{ fmtDate((curShipment.completedAt || '').slice(0,10)) }}</span>
+                </div>
+                <h1 style="margin-top:4px">{{ curShipment.code }} — {{ curShipment.title }}</h1>
+              </div>
+
+              <div class="row wrap">
+                <!-- Nút bật/tắt chế độ xem như Đối tác -->
+                <button v-if="me && me.role !== 'viewer'" class="btn sm" :class="{ primary: partnerPreview }" @click="partnerPreview = !partnerPreview">
+                  👁 {{ partnerPreview ? 'Đang xem như Đối tác (bấm thoát)' : 'Xem như Đối tác' }}
+                </button>
+                <button class="btn sm" @click="exportCurrentShipmentExcel">⬇️ Xuất Excel</button>
+                <button class="btn sm" @click="printCurrentShipment">🖨️ In / PDF</button>
+                <button v-if="canEdit" class="btn sm" @click="cloneShipmentAction(curShipment)">📋 Nhân bản lô</button>
+                <button v-if="canEdit && curShipment.status === 'done'" class="btn sm" @click="reopenShipmentAction(curShipment)">↩️ Mở lại hồ sơ</button>
+                <button v-if="isAdmin" class="btn sm danger" @click="deleteShipmentAction(curShipment)">Xóa</button>
+              </div>
+            </div>
+
+            <!-- Tiêu đề khi in PDF -->
+            <div class="print-only mb">
+              <h1>BÁO CÁO TIẾN ĐỘ HỒ SƠ: {{ curShipment.code }}</h1>
+              <div>Công ty: <b>{{ curShipmentCompany && curShipmentCompany.name }}</b> · Ngày in: {{ fmtDate(todayStr()) }}</div>
+            </div>
+
+            <!-- Thanh điều hướng nhanh -->
+            <div class="secnav no-print">
+              <a href="#sec-stage" @click.prevent="scrollTo('sec-stage')">1. Tiến độ quy trình</a>
+              <a href="#sec-docs" @click.prevent="scrollTo('sec-docs')">2. Công ty & Chứng từ</a>
+              <a href="#sec-items" @click.prevent="scrollTo('sec-items')">I. Danh sách hàng hóa</a>
+              <a href="#sec-checklist" @click.prevent="scrollTo('sec-checklist')">III. Checklist hồ sơ ({{ checklistProgress(curShipment).pct }}%)</a>
+              <a v-if="curShipment.type !== 'domestic'" href="#sec-matrix" @click.prevent="scrollTo('sec-matrix')">Ma trận đối chiếu</a>
+              <a href="#sec-notes" @click.prevent="scrollTo('sec-notes')">Ghi chú & Lịch sử</a>
+            </div>
+
+            <!-- Khối tổng hợp lỗi phát sinh (nếu có) -->
+            <div v-if="curShipmentOpenIssues.length" class="errbox mb">
+              <b>⚠️ Đang có {{ curShipmentOpenIssues.length }} điểm cần xử lý trong hồ sơ này:</b>
+              <ul>
+                <li v-for="(iss, idx) in curShipmentOpenIssues" :key="idx">{{ iss }}</li>
+              </ul>
+            </div>
+
+            <!-- STEPPER QUY TRÌNH -->
+            <div id="sec-stage" class="card card-pad mb">
+              <div class="row between mb">
+                <span class="section-title">TIẾN ĐỘ QUY TRÌNH ({{ stageName(curShipment) }})</span>
+                <span v-if="canEdit" class="small muted no-print">Bấm vào bước bất kỳ để chuyển giai đoạn</span>
+              </div>
+              <div class="stepper">
+                <div v-for="(st, i) in curShipmentStages" :key="st.id"
+                     class="step"
+                     :class="{
+                       past: i < stageIndex(curShipmentStages, curShipment.stageId),
+                       cur: st.id === curShipment.stageId,
+                       clickable: canEdit
+                     }"
+                     @click="setShipmentStage(st)">
+                  <div class="bub">{{ i < stageIndex(curShipmentStages, curShipment.stageId) ? '✓' : (i + 1) }}</div>
+                  <div class="lbl">{{ st.name }}</div>
+                </div>
+              </div>
+            </div>
+
+            <!-- THÔNG TIN CÔNG TY (TỰ ĐỘNG LIÊN KẾT) & CHỨNG TỪ LÔ HÀNG -->
+            <div id="sec-docs" class="grid g2 mb">
+              <div class="card">
+                <div class="card-head">
+                  <span class="section-title">THÔNG TIN CÔNG TY & QUẢN LÝ LÔ</span>
+                  <a v-if="curShipmentCompany" class="small no-print" :href="'#/companies/' + curShipmentCompany.id">Mở công ty ↗</a>
+                </div>
+                <div class="card-body stack">
+                  <div class="infobox small" v-if="curShipmentCompany">
+                    <div><b>{{ curShipmentCompany.name }}</b> <span v-if="curShipmentCompany.taxCode">· MST: {{ curShipmentCompany.taxCode }}</span></div>
+                    <div v-if="curShipmentCompany.address">📍 {{ curShipmentCompany.address }}</div>
+                    <div v-if="curShipmentCompany.email || curShipmentCompany.phone">✉️ {{ [curShipmentCompany.email, curShipmentCompany.phone].filter(Boolean).join(' · ') }}</div>
+                  </div>
+                  <fieldset :disabled="!canEdit" class="grid g2">
+                    <div class="field" style="grid-column:1 / -1">
+                      <label class="f">Tên / Tiêu đề hồ sơ</label>
+                      <input class="i" v-model="curShipment.title" />
+                    </div>
+                    <div class="field">
+                      <label class="f">Người phụ trách</label>
+                      <input class="i" v-model="curShipment.assignee" />
+                    </div>
+                    <div class="field">
+                      <label class="f">Deadline hoàn thành</label>
+                      <input type="date" class="i" v-model="curShipment.deadline" />
+                    </div>
+                  </fieldset>
+                </div>
+              </div>
+
+              <!-- Chứng từ Nhập khẩu HOẶC Thông tin đăng ký Trong nước -->
+              <div class="card" v-if="curShipment.type !== 'domestic'">
+                <div class="card-head">
+                  <span class="section-title">THÔNG TIN CHỨNG TỪ NHẬP KHẨU</span>
+                </div>
+                <div class="card-body stack">
+                  <fieldset :disabled="!canEdit" class="grid g2">
+                    <div class="field">
+                      <label class="f">Số Sale Contract</label>
+                      <input class="i" v-model="curShipment.docs.contractNo" placeholder="VD: SC-2026-089" />
+                    </div>
+                    <div class="field">
+                      <label class="f">Ngày ký Sale Contract</label>
+                      <input type="date" class="i" v-model="curShipment.docs.contractDate" />
+                    </div>
+                    <div class="field">
+                      <label class="f">Tổng tiền Sale Contract</label>
+                      <div class="row">
+                        <input class="i" v-model="curShipment.docs.contractTotal" placeholder="0.00" />
+                        <select class="i" style="width:92px" v-model="curShipment.docs.contractCurrency">
+                          <option v-for="cur in currencies" :key="cur" :value="cur">{{ cur }}</option>
+                        </select>
+                      </div>
+                    </div>
+                    <div class="field">
+                      <label class="f">Tổng tiền Invoice</label>
+                      <div class="row">
+                        <input class="i" v-model="curShipment.docs.invoiceTotal" placeholder="0.00" />
+                        <select class="i" style="width:92px" v-model="curShipment.docs.invoiceCurrency">
+                          <option v-for="cur in currencies" :key="cur" :value="cur">{{ cur }}</option>
+                        </select>
+                      </div>
+                    </div>
+                    <div class="field">
+                      <label class="f">Số Invoice</label>
+                      <input class="i" v-model="curShipment.docs.invoiceNo" placeholder="VD: INV-441" />
+                    </div>
+                    <div class="field">
+                      <label class="f">Số Bill of Lading (B/L)</label>
+                      <input class="i" v-model="curShipment.docs.blNo" placeholder="VD: SITGBKK..." />
+                    </div>
+                    <div class="field">
+                      <label class="f">ETD (Tàu chạy – tùy chọn)</label>
+                      <input type="date" class="i" v-model="curShipment.docs.etd" />
+                    </div>
+                    <div class="field">
+                      <label class="f">ETA (Tàu đến – tùy chọn)</label>
+                      <input type="date" class="i" v-model="curShipment.docs.eta" />
+                    </div>
+                    <div class="field" style="grid-column:1 / -1">
+                      <label class="f">Số tờ khai hải quan (tùy chọn)</label>
+                      <input class="i" v-model="curShipment.docs.customsNo" placeholder="Điền khi có tờ khai..." />
+                    </div>
+                  </fieldset>
+
+                  <!-- Cảnh báo tự động so khớp tổng tiền Contract vs Invoice -->
+                  <div v-if="totalMismatchInfo" :class="totalMismatchInfo.ok ? 'okbox small' : 'errbox small'">
+                    {{ totalMismatchInfo.ok ? '✅ ' : '⚠️ ' }}{{ totalMismatchInfo.msg }}
+                  </div>
+                </div>
+              </div>
+
+              <!-- Thông tin đăng ký Sản xuất trong nước -->
+              <div class="card" v-else>
+                <div class="card-head">
+                  <span class="section-title">THÔNG TIN ĐĂNG KÝ & CÔNG BỐ TRONG NƯỚC</span>
+                </div>
+                <div class="card-body stack">
+                  <fieldset :disabled="!canEdit" class="grid g2">
+                    <div class="field">
+                      <label class="f">Tên sản phẩm đăng ký</label>
+                      <input class="i" v-model="curShipment.docs.productName" />
+                    </div>
+                    <div class="field">
+                      <label class="f">Quy chuẩn kỹ thuật áp dụng</label>
+                      <select class="i" v-model="curShipment.docs.regulationId">
+                        <option value="">— Chọn QCVN —</option>
+                        <option v-for="r in regulations" :key="r.id" :value="r.id">{{ r.code }} – {{ r.name }}</option>
+                      </select>
+                    </div>
+                    <div class="field">
+                      <label class="f">Mã số tiếp nhận (MSTN)</label>
+                      <input class="i" v-model="curShipment.docs.mstn" placeholder="Điền khi được cấp MSTN" />
+                    </div>
+                    <div class="field">
+                      <label class="f">Ngày đăng ký MSTN</label>
+                      <input type="date" class="i" v-model="curShipment.docs.mstnDate" />
+                    </div>
+                    <div class="field">
+                      <label class="f">Ngày công bố TCCS</label>
+                      <input type="date" class="i" v-model="curShipment.docs.tccsDate" />
+                    </div>
+                    <div class="field">
+                      <label class="f">Hạn TCCS dự kiến (+5 năm)</label>
+                      <input class="i" :value="curShipment.docs.tccsDate ? fmtDate(tccsInfo({ tccsDate: curShipment.docs.tccsDate }).expiry) : 'Tự tính khi nhập ngày công bố'" disabled />
+                    </div>
+                  </fieldset>
+                  <div class="hint">Khi chuyển hồ sơ sang <b>Complete</b>, MSTN và ngày công bố TCCS sẽ tự động ghi vào danh sách Sản phẩm đăng ký của công ty.</div>
+                </div>
+              </div>
+            </div>
+
+            <!-- PHẦN I: DANH SÁCH HÀNG HÓA -->
+            <div id="sec-items" class="card mb">
+              <div class="card-head">
+                <span class="section-title">I. DANH SÁCH HÀNG HÓA</span>
+                <button v-if="canEdit" class="btn sm no-print" @click="addShipmentItem">+ Thêm dòng hàng hóa</button>
+              </div>
+              <div class="tbl-wrap">
+                <table class="tbl edit">
+                  <thead>
+                    <tr>
+                      <th style="width:42px">STT</th>
+                      <th style="min-width:190px">Tên hàng hóa</th>
+                      <th style="min-width:170px">Đặc tính kỹ thuật</th>
+                      <th style="min-width:110px">Xuất xứ</th>
+                      <th style="min-width:160px">Nhà sản xuất</th>
+                      <th v-if="curShipment.type !== 'domestic'" style="min-width:132px">Từ ngày</th>
+                      <th v-if="curShipment.type !== 'domestic'" style="min-width:132px">Đến ngày</th>
+                      <th v-if="curShipment.type !== 'domestic'" style="min-width:150px">Cửa khẩu nhập</th>
+                      <th style="min-width:90px">Khối lượng</th>
+                      <th style="min-width:80px">ĐVT KL</th>
+                      <th style="min-width:85px">Số lượng</th>
+                      <th style="min-width:80px">ĐVT SL</th>
+                      <th style="min-width:185px">Quy chuẩn kỹ thuật</th>
+                      <th style="min-width:130px">TCCS</th>
+                      <th style="min-width:180px">Lot / Mfg / Exp (tùy chọn)</th>
+                      <th v-if="canEdit" class="no-print"></th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr v-for="(it, idx) in curShipment.items" :key="it.id">
+                      <td class="center"><b>{{ idx + 1 }}</b></td>
+                      <td>
+                        <select v-if="canEdit && curShipmentCompanyProducts.length" class="i no-print" style="margin-bottom:4px;font-size:12px"
+                                v-model="it.productId" @change="onItemPickProduct(it)">
+                          <option value="">— Chọn nhanh SP đã ĐK —</option>
+                          <option v-for="p in curShipmentCompanyProducts" :key="p.id" :value="p.id">{{ p.name }} {{ p.mstn ? ('(' + p.mstn + ')') : '' }}</option>
+                        </select>
+                        <input class="i" v-model="it.name" :disabled="!canEdit" placeholder="Tên hàng hóa" />
+                      </td>
+                      <td><input class="i" v-model="it.spec" :disabled="!canEdit" placeholder="VD: dung dịch màu xanh..." /></td>
+                      <td><input class="i" v-model="it.origin" :disabled="!canEdit" placeholder="THAILAND" /></td>
+                      <td><input class="i" v-model="it.manufacturer" :disabled="!canEdit" placeholder="Tên NSX" /></td>
+                      <td v-if="curShipment.type !== 'domestic'"><input type="date" class="i" v-model="it.fromDate" :disabled="!canEdit" /></td>
+                      <td v-if="curShipment.type !== 'domestic'"><input type="date" class="i" v-model="it.toDate" :disabled="!canEdit" /></td>
+                      <td v-if="curShipment.type !== 'domestic'"><input class="i" v-model="it.port" :disabled="!canEdit" placeholder="Cảng Cát Lái (HCM)" /></td>
+                      <td><input class="i" v-model="it.weight" :disabled="!canEdit" placeholder="600" /></td>
+                      <td><input class="i" v-model="it.weightUnit" :disabled="!canEdit" placeholder="Lít / Kg" /></td>
+                      <td><input class="i" v-model="it.qty" :disabled="!canEdit" placeholder="50" /></td>
+                      <td><input class="i" v-model="it.qtyUnit" :disabled="!canEdit" placeholder="Thùng / Bao" /></td>
+                      <td>
+                        <select class="i" v-model="it.regulationId" :disabled="!canEdit">
+                          <option value="">— Chọn QCVN —</option>
+                          <option v-for="r in regulations" :key="r.id" :value="r.id">{{ r.code }}</option>
+                        </select>
+                        <div v-if="it.regulationId && regulationMap[it.regulationId]" class="small muted" style="padding:2px 4px">
+                          {{ regulationMap[it.regulationId].name }}
+                          <a v-if="regulationMap[it.regulationId].link" :href="regulationMap[it.regulationId].link" target="_blank">↗</a>
+                        </div>
+                      </td>
+                      <td><input class="i" v-model="it.tccs" :disabled="!canEdit" placeholder="Số TCCS" /></td>
+                      <td>
+                        <input class="i" v-model="it.lot" :disabled="!canEdit" placeholder="Lot No." style="margin-bottom:3px" />
+                        <div class="row" style="gap:3px">
+                          <input type="date" class="i" v-model="it.mfg" :disabled="!canEdit" title="Ngày sản xuất (Mfg)" />
+                          <input type="date" class="i" v-model="it.exp" :disabled="!canEdit" title="Hạn dùng (Exp)" />
+                        </div>
+                      </td>
+                      <td v-if="canEdit" class="no-print">
+                        <button class="btn xs danger" @click="removeShipmentItem(idx)" title="Xóa dòng">✕</button>
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            <!-- PHẦN II: ĐỊA ĐIỂM TẬP KẾT HÀNG HÓA -->
+            <div class="card card-pad mb">
+              <div class="row between mb">
+                <span class="section-title">II. ĐỊA ĐIỂM TẬP KẾT HÀNG HÓA</span>
+                <button v-if="canEdit && curShipmentCompany && curShipmentCompany.address" class="btn xs no-print" @click="fillCompanyAddressToLocation">
+                  Lấy theo địa chỉ công ty
+                </button>
+              </div>
+              <input class="i" v-model="curShipment.location" :disabled="!canEdit" placeholder="Nhập địa chỉ kho / địa điểm tập kết hàng hóa..." />
+            </div>
+
+            <!-- PHẦN III: CHECKLIST HỒ SƠ -->
+            <div id="sec-checklist" class="card mb">
+              <div class="card-head">
+                <div>
+                  <span class="section-title">III. HỒ SƠ GỒM (CHECKLIST TIẾN ĐỘ)</span>
+                  <div class="small muted">Đạt {{ checklistProgress(curShipment).ok }}/{{ checklistProgress(curShipment).total }} hạng mục ({{ checklistProgress(curShipment).pct }}%)</div>
+                </div>
+                <div style="width:220px">
+                  <div class="prog lg"><div :style="{ width: checklistProgress(curShipment).pct + '%' }"></div></div>
+                </div>
+              </div>
+
+              <div v-for="g in curShipment.checklist" :key="g.id">
+                <div class="ck-group-head">{{ g.name }}</div>
+                <div v-for="it in g.items" :key="it.id" class="ck-item">
+                  <!-- Tên hạng mục + File đính kèm -->
+                  <div>
+                    <div class="ck-name">
+                      <span>{{ it.status === 'ok' ? '✅' : (it.status === 'error' ? '⚠️' : (it.status === 'received' ? '📥' : '⬜')) }}</span>
+                      <span>{{ it.name }}</span>
+                    </div>
+                    <div class="files">
+                      <span v-for="(f, fi) in (it.files || [])" :key="f.id" class="file-chip">
+                        <a href="#" @click.prevent="openAttachedFile(f)" :title="f.name">📎 <span>{{ f.name }}</span></a>
+                        <button v-if="canEdit" class="btn xs ghost no-print" style="padding:0 3px" @click="removeAttachedFile(it, fi)">✕</button>
+                      </span>
+                      <label v-if="canEdit" class="btn xs no-print" style="cursor:pointer">
+                        <span v-if="uploadingKey === it.id"><span class="spinner" style="width:11px;height:11px"></span> Đang tải...</span>
+                        <span v-else>+ Đính kèm file</span>
+                        <input type="file" style="display:none" @change="triggerUpload(it, $event)" />
+                      </label>
+                    </div>
+                  </div>
+
+                  <!-- Hướng dẫn check thông tin (giữ nguyên note gốc) -->
+                  <div class="ck-guide" :class="{ none: !it.guide }">
+                    <template v-if="it.guide">📌 {{ it.guide }}</template>
+                    <template v-else>—</template>
+                  </div>
+
+                  <!-- Trạng thái 4 mức -->
+                  <div>
+                    <div v-if="canEdit" class="status-seg no-print">
+                      <button v-for="(stObj, stKey) in itemStatuses" :key="stKey"
+                              :class="[{ on: it.status === stKey }, stObj.color]"
+                              @click="it.status = stKey">
+                        {{ stObj.label }}
+                      </button>
+                    </div>
+                    <span v-else class="badge" :class="(itemStatuses[it.status] && itemStatuses[it.status].color) || 'gray'">
+                      {{ (itemStatuses[it.status] && itemStatuses[it.status].label) || it.status }}
+                    </span>
+                  </div>
+
+                  <!-- Lỗi phát sinh -->
+                  <div>
+                    <input v-if="canEdit" class="i" v-model="it.error"
+                           placeholder="Ghi lỗi phát sinh (nếu có)..."
+                           :style="it.status === 'error' || it.error ? 'border-color:#fca5a5;background:#fef2f2' : ''" />
+                    <div v-else class="small" :style="{ color: it.error ? 'var(--red)' : 'var(--muted)' }">
+                      {{ it.error || 'Không có lỗi' }}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- MA TRẬN ĐỐI CHIẾU CHỨNG TỪ (chỉ cho Nhập khẩu) -->
+            <div v-if="curShipment.type !== 'domestic' && curShipment.crossCheck" id="sec-matrix" class="card mb">
+              <div class="card-head">
+                <div>
+                  <span class="section-title">MA TRẬN ĐỐI CHIẾU THÔNG TIN GIỮA CÁC CHỨNG TỪ</span>
+                  <div class="small muted">Bấm vào từng ô trắng để chuyển: <b>☐ Chưa kiểm</b> → <b style="color:var(--green)">✓ Khớp</b> → <b style="color:var(--red)">✗ Lệch</b> (NSX & Xuất xứ chỉ kiểm trên Nhãn; Tổng tiền kiểm trên Sale Contract & Invoice)</div>
+                </div>
+              </div>
+              <div class="tbl-wrap">
+                <table class="tbl matrix">
+                  <thead>
+                    <tr>
+                      <th>Thông tin cần đối chiếu</th>
+                      <th v-for="col in curShipment.crossCheck.cols" :key="col.id">{{ col.name }}</th>
+                      <th style="min-width:210px;text-align:left">Lỗi phát sinh / Ghi chú đối chiếu</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr v-for="row in curShipment.crossCheck.rows" :key="row.id">
+                      <td>
+                        {{ row.name }}
+                        <div v-if="row.id === 'r_total' && totalMismatchInfo" class="small" :style="{ color: totalMismatchInfo.ok ? 'var(--green)' : 'var(--red)' }">
+                          {{ totalMismatchInfo.ok ? '✓ Số tiền nhập trùng khớp' : '⚠️ Số tiền đang lệch!' }}
+                        </div>
+                      </td>
+                      <td v-for="col in curShipment.crossCheck.cols" :key="col.id" :class="{ 'mx-na': (row.cols || []).indexOf(col.id) < 0 }">
+                        <button v-if="(row.cols || []).indexOf(col.id) >= 0"
+                                class="mx"
+                                :class="mxCellState(row.id, col.id)"
+                                :disabled="!canEdit"
+                                @click="cycleMxCell(row.id, col.id)">
+                          {{ mxCellState(row.id, col.id) === 'ok' ? '✓' : (mxCellState(row.id, col.id) === 'bad' ? '✗' : '') }}
+                        </button>
+                      </td>
+                      <td style="text-align:left">
+                        <input v-if="canEdit" class="i" v-model="curShipment.crossCheck.notes[row.id]" placeholder="Ghi chú nếu lệch..." />
+                        <span v-else class="small">{{ (curShipment.crossCheck.notes && curShipment.crossCheck.notes[row.id]) || '' }}</span>
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            <!-- GHI CHÚ & LỊCH SỬ THAY ĐỔI -->
+            <div id="sec-notes" class="grid g2">
+              <div class="card card-pad stack">
+                <div>
+                  <label class="f">📢 Ghi chú tiến độ cho Đối tác / Khách hàng (Đối tác xem được)</label>
+                  <textarea class="i" v-model="curShipment.customerNote" :disabled="!canEdit" placeholder="Cập nhật tình trạng cho khách hàng theo dõi..."></textarea>
+                </div>
+                <div v-if="effRole !== 'viewer'">
+                  <label class="f">🔒 Ghi chú nội bộ (Ẩn hoàn toàn với Đối tác)</label>
+                  <textarea class="i" v-model="curShipment.internalNote" :disabled="!canEdit" placeholder="Ghi chú nhắc việc nội bộ..."></textarea>
+                </div>
+              </div>
+
+              <div class="card card-pad">
+                <span class="section-title">🕒 Lịch sử cập nhật hồ sơ</span>
+                <div class="stack mt-s" style="max-height:220px;overflow-y:auto">
+                  <div v-for="(h, i) in (curShipment.history || [])" :key="i" class="small" style="border-bottom:1px solid var(--line);padding-bottom:6px">
+                    <b>{{ h.text }}</b>
+                    <div class="muted">{{ fmtDateTime(h.at) }} <span v-if="h.by">· {{ h.by }}</span></div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Thanh Lưu cố định dưới màn hình khi có thay đổi -->
+            <div v-if="shipmentDirty" class="savebar no-print">
+              <span class="grow">📝 Bạn có thay đổi chưa lưu trong hồ sơ <b>{{ curShipment.code }}</b></span>
+              <button class="btn" @click="discardShipmentChanges">Hủy thay đổi</button>
+              <button class="btn primary" :disabled="saving" @click="saveCurrentShipment('')">
+                {{ saving ? 'Đang lưu...' : '💾 Lưu cập nhật (Ctrl+S)' }}
+              </button>
+            </div>
+          </template>
+        </section>
+
+        <!-- ===============================================================
+             PAGE 5: LƯU TRỮ (COMPLETE)
+             =============================================================== -->
+        <section v-else-if="route.page === 'archive'">
+          <div class="page-head">
+            <div>
+              <h1>🗂️ Lưu trữ Hồ sơ đã hoàn tất (Complete)</h1>
+              <div class="sub">Tra cứu, trích xuất báo cáo hoặc nhân bản từ các lô hàng đã hoàn thành</div>
+            </div>
+            <div class="row">
+              <button class="btn primary" :disabled="!filteredArchivedShipments.length"
+                      @click="exportListExcel(filteredArchivedShipments, 'Ho-so-luu-tru-' + todayStr() + '.xls')">
+                ⬇️ Xuất Excel danh sách lọc ({{ filteredArchivedShipments.length }})
+              </button>
+            </div>
+          </div>
+
+          <div class="card card-pad mb">
+            <div class="row wrap">
+              <select class="i" style="width:190px" v-model="arCompanyFilter">
+                <option value="">— Tất cả công ty —</option>
+                <option v-for="c in companies" :key="c.id" :value="c.id">{{ c.name }}</option>
+              </select>
+              <select class="i" style="width:180px" v-model="arTypeFilter">
+                <option value="">— Tất cả loại —</option>
+                <option value="import">Nhập khẩu</option>
+                <option value="domestic">Sản xuất trong nước</option>
+              </select>
+              <div class="search">
+                <input class="i" v-model="arSearch" placeholder="Tìm mã lô, SP, Invoice, B/L, Contract..." style="width:250px" />
+              </div>
+              <div class="row small muted">
+                <span>Hoàn tất từ</span>
+                <input type="date" class="i" style="width:142px" v-model="arFrom" />
+                <span>đến</span>
+                <input type="date" class="i" style="width:142px" v-model="arTo" />
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="tbl-wrap">
+              <table class="tbl">
+                <thead>
+                  <tr>
+                    <th>Mã hồ sơ</th>
+                    <th>Phân loại</th>
+                    <th>Công ty</th>
+                    <th>Tên lô / Sản phẩm</th>
+                    <th>Chứng từ / MSTN</th>
+                    <th>Ngày hoàn tất</th>
+                    <th>Thao tác</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr v-if="!filteredArchivedShipments.length">
+                    <td colspan="7" class="empty">Chưa có hồ sơ nào trong mục Lưu trữ.</td>
+                  </tr>
+                  <tr v-for="s in filteredArchivedShipments" :key="s.id" class="click" @click="go('#/shipments/' + s.id)">
+                    <td><b style="color:var(--primary)">{{ s.code }}</b></td>
+                    <td><span class="badge" :class="s.type === 'domestic' ? 'purple' : 'blue'">{{ typeLabels[s.type] }}</span></td>
+                    <td><b>{{ (companyMap[s.companyId] && companyMap[s.companyId].name) || '' }}</b></td>
+                    <td><b>{{ s.title }}</b></td>
+                    <td class="small">
+                      <template v-if="s.type !== 'domestic'">
+                        {{ [s.docs && s.docs.contractNo, s.docs && s.docs.invoiceNo, s.docs && s.docs.blNo].filter(Boolean).join(' · ') || '—' }}
+                      </template>
+                      <template v-else>MSTN: {{ (s.docs && s.docs.mstn) || '—' }}</template>
+                    </td>
+                    <td>{{ fmtDate((s.completedAt || '').slice(0, 10)) }}</td>
+                    <td class="nowrap" @click.stop>
+                      <button class="btn xs" @click="go('#/shipments/' + s.id)">Xem</button>
+                      <button v-if="canEdit" class="btn xs" style="margin-left:4px" @click="cloneShipmentAction(s)">Nhân bản</button>
+                      <button v-if="canEdit" class="btn xs" style="margin-left:4px" @click="reopenShipmentAction(s)">Mở lại</button>
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- ===============================================================
+             PAGE 6: QUY CHUẨN KỸ THUẬT (QCVN)
+             =============================================================== -->
+        <section v-else-if="route.page === 'regulations'">
+          <div class="page-head">
+            <div>
+              <h1>📜 Danh mục Quy chuẩn kỹ thuật quốc gia (QCVN)</h1>
+              <div class="sub">Dùng để liên kết trực tiếp vào sản phẩm đăng ký và hàng hóa trong từng lô</div>
+            </div>
+            <div class="row">
+              <div class="search">
+                <input class="i" v-model="regSearch" placeholder="Tìm mã hoặc nội dung QCVN..." style="width:250px" />
+              </div>
+              <button v-if="canEdit" class="btn primary" @click="openRegModal(null)">+ Thêm quy chuẩn</button>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="tbl-wrap">
+              <table class="tbl">
+                <thead>
+                  <tr>
+                    <th>STT</th>
+                    <th>Mã Quy chuẩn kỹ thuật</th>
+                    <th>Nội dung / Phạm vi điều chỉnh</th>
+                    <th>Văn bản PDF (Drive)</th>
+                    <th>Ghi chú</th>
+                    <th v-if="canEdit"></th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr v-for="(r, i) in filteredRegulations" :key="r.id">
+                    <td>{{ i + 1 }}</td>
+                    <td><b style="color:var(--primary)">{{ r.code }}</b></td>
+                    <td><b>{{ r.name }}</b></td>
+                    <td>
+                      <a v-if="r.link" :href="r.link" target="_blank" rel="noopener">Xem văn bản ↗</a>
+                      <span v-else class="muted small">Chưa gắn link</span>
+                    </td>
+                    <td class="small muted">{{ r.note || '—' }}</td>
+                    <td v-if="canEdit" class="nowrap right">
+                      <button class="btn xs" @click="openRegModal(r)">Sửa</button>
+                      <button v-if="isAdmin" class="btn xs danger" style="margin-left:4px" @click="deleteReg(r)">Xóa</button>
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- ===============================================================
+             PAGE 7: CÀI ĐẶT HỆ THỐNG & PHÂN QUYỀN (ADMIN)
+             =============================================================== -->
+        <section v-else-if="route.page === 'settings'">
+          <div class="page-head">
+            <div>
+              <h1>⚙️ Cài đặt Quy trình, Checklist & Phân quyền</h1>
+              <div class="sub">Linh hoạt đổi tên, thêm/xóa giai đoạn quy trình, tùy biến checklist và quản lý Gmail truy cập</div>
+            </div>
+          </div>
+
+          <div class="tabs">
+            <button :class="{ on: settingsTab === 'workflows' }" @click="settingsTab = 'workflows'">🔄 Quy trình (Stages)</button>
+            <button :class="{ on: settingsTab === 'checklists' }" @click="settingsTab = 'checklists'; loadChecklistDraft()">✅ Checklist mẫu</button>
+            <button :class="{ on: settingsTab === 'matrix' }" @click="settingsTab = 'matrix'">🧮 Ma trận đối chiếu</button>
+            <button :class="{ on: settingsTab === 'users' }" @click="settingsTab = 'users'">👥 Phân quyền Gmail</button>
+            <button :class="{ on: settingsTab === 'notify' }" @click="settingsTab = 'notify'">📧 Email cảnh báo TCCS</button>
+            <button :class="{ on: settingsTab === 'logs' }" @click="settingsTab = 'logs'; loadLogs()">🛡️ Nhật ký hoạt động</button>
+          </div>
+
+          <!-- 7.1 Tùy chỉnh Quy trình -->
+          <div v-if="settingsTab === 'workflows'" class="stack">
+            <div class="infobox small">
+              Tên các bước hiển thị đúng theo ngôn ngữ bạn nhập. <b>Bước cuối cùng</b> trong danh sách luôn là bước <b>Hoàn tất</b> (khi chuyển sang bước cuối, hồ sơ tự động đi vào tab Lưu trữ).
+            </div>
+            <div class="grid g2">
+              <div class="card card-pad stack">
+                <div class="row between">
+                  <h2>🚢 Quy trình Nhập khẩu</h2>
+                  <button class="btn xs" @click="addStage(wfDraftImport)">+ Thêm giai đoạn</button>
+                </div>
+                <div v-for="(st, i) in wfDraftImport" :key="st.id" class="row">
+                  <input type="color" v-model="st.color" style="width:34px;height:34px;border:0;padding:0;background:none;cursor:pointer" />
+                  <input class="i" v-model="st.name" />
+                  <span v-if="i === wfDraftImport.length - 1" class="badge green">Bước cuối</span>
+                  <button class="btn xs icon" @click="moveItem(wfDraftImport, i, -1)" :disabled="i === 0">↑</button>
+                  <button class="btn xs icon" @click="moveItem(wfDraftImport, i, 1)" :disabled="i === wfDraftImport.length - 1">↓</button>
+                  <button class="btn xs danger" @click="removeStage(wfDraftImport, i)">✕</button>
+                </div>
+              </div>
+
+              <div class="card card-pad stack">
+                <div class="row between">
+                  <h2>🏭 Quy trình Sản xuất trong nước</h2>
+                  <button class="btn xs" @click="addStage(wfDraftDomestic)">+ Thêm giai đoạn</button>
+                </div>
+                <div v-for="(st, i) in wfDraftDomestic" :key="st.id" class="row">
+                  <input type="color" v-model="st.color" style="width:34px;height:34px;border:0;padding:0;background:none;cursor:pointer" />
+                  <input class="i" v-model="st.name" />
+                  <span v-if="i === wfDraftDomestic.length - 1" class="badge green">Bước cuối</span>
+                  <button class="btn xs icon" @click="moveItem(wfDraftDomestic, i, -1)" :disabled="i === 0">↑</button>
+                  <button class="btn xs icon" @click="moveItem(wfDraftDomestic, i, 1)" :disabled="i === wfDraftDomestic.length - 1">↓</button>
+                  <button class="btn xs danger" @click="removeStage(wfDraftDomestic, i)">✕</button>
+                </div>
+              </div>
+            </div>
+            <div><button class="btn primary" :disabled="saving" @click="saveWorkflows">💾 Lưu cả 2 quy trình</button></div>
+          </div>
+
+          <!-- 7.2 Tùy chỉnh Checklist mẫu -->
+          <div v-else-if="settingsTab === 'checklists'" class="stack">
+            <div class="row between">
+              <div class="seg">
+                <button :class="{ on: ckDraftType === 'import' }" @click="ckDraftType = 'import'; loadChecklistDraft()">Mẫu Nhập khẩu</button>
+                <button :class="{ on: ckDraftType === 'domestic' }" @click="ckDraftType = 'domestic'; loadChecklistDraft()">Mẫu Sản xuất trong nước</button>
+              </div>
+              <div class="row">
+                <button class="btn sm" @click="addCkGroup">+ Thêm nhóm</button>
+                <button class="btn sm primary" :disabled="saving" @click="saveChecklistDraft">💾 Lưu mẫu Checklist</button>
+              </div>
+            </div>
+
+            <div v-for="(g, gi) in ckDraft" :key="g.id" class="card card-pad stack">
+              <div class="row">
+                <input class="i" style="font-weight:700" v-model="g.name" />
+                <button class="btn xs" @click="addCkItem(g)">+ Thêm mục</button>
+                <button class="btn xs danger" @click="ckDraft.splice(gi, 1)">Xóa nhóm</button>
+              </div>
+              <div v-for="(it, ii) in g.items" :key="it.id" class="grid g2" style="align-items:start">
+                <input class="i" v-model="it.name" placeholder="Tên chứng từ / hạng mục" />
+                <div class="row top">
+                  <textarea class="i" style="min-height:40px" v-model="it.guide" placeholder="Hướng dẫn check thông tin (note)"></textarea>
+                  <button class="btn xs danger" @click="g.items.splice(ii, 1)">✕</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- 7.3 Tùy chỉnh Ma trận đối chiếu -->
+          <div v-else-if="settingsTab === 'matrix'" class="card card-pad stack">
+            <div class="row between">
+              <div>
+                <h2>Mẫu Ma trận đối chiếu chứng từ</h2>
+                <div class="small muted">Đánh dấu các ô cần kiểm tra cho từng tiêu chí</div>
+              </div>
+              <div class="row">
+                <button class="btn sm" @click="addMxCol">+ Thêm cột chứng từ</button>
+                <button class="btn sm" @click="addMxRow">+ Thêm dòng tiêu chí</button>
+                <button class="btn sm primary" :disabled="saving" @click="saveMatrixDraft">💾 Lưu mẫu Ma trận</button>
+              </div>
+            </div>
+            <div class="tbl-wrap">
+              <table class="tbl matrix">
+                <thead>
+                  <tr>
+                    <th>Tiêu chí</th>
+                    <th v-for="(c, ci) in mxDraft.cols" :key="c.id">
+                      <input class="i" style="min-width:95px;text-align:center" v-model="c.name" />
+                      <button class="btn xs ghost danger" @click="mxDraft.cols.splice(ci, 1)">xóa</button>
+                    </th>
+                    <th></th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr v-for="(r, ri) in mxDraft.rows" :key="r.id">
+                    <td><input class="i" v-model="r.name" /></td>
+                    <td v-for="c in mxDraft.cols" :key="c.id">
+                      <input type="checkbox" :checked="(r.cols || []).indexOf(c.id) >= 0" @change="toggleMxTemplateCol(r, c.id)" />
+                    </td>
+                    <td><button class="btn xs danger" @click="mxDraft.rows.splice(ri, 1)">✕</button></td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- 7.4 Phân quyền Gmail -->
+          <div v-else-if="settingsTab === 'users'" class="card">
+            <div class="card-head">
+              <div>
+                <h2>Danh sách Gmail được phép truy cập</h2>
+                <div class="small muted">Đối tác (Viewer) chỉ xem được dữ liệu của đúng công ty được gán, không sửa và không thấy công ty khác</div>
+              </div>
+              <button class="btn sm primary" @click="openUserModal(null)">+ Cấp quyền Gmail</button>
+            </div>
+            <div class="tbl-wrap">
+              <table class="tbl">
+                <thead>
+                  <tr>
+                    <th>Gmail</th>
+                    <th>Tên hiển thị</th>
+                    <th>Vai trò</th>
+                    <th>Công ty được xem (với Đối tác)</th>
+                    <th>Trạng thái</th>
+                    <th></th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr v-if="!users.length">
+                    <td colspan="6" class="empty">Chưa thêm Gmail phụ (Gmail sở hữu Google Sheets mặc định là Admin).</td>
+                  </tr>
+                  <tr v-for="u in users" :key="u.id">
+                    <td><b>{{ u.id }}</b></td>
+                    <td>{{ u.name || '—' }}</td>
+                    <td><span class="badge" :class="u.role === 'admin' ? 'purple' : (u.role === 'editor' ? 'blue' : 'green')">{{ roleLabels[u.role] || u.role }}</span></td>
+                    <td>
+                      <span v-if="u.role !== 'viewer'" class="muted small">Tất cả công ty</span>
+                      <span v-else>{{ (u.companyIds || []).map(cid => companyMap[cid] && companyMap[cid].name).filter(Boolean).join(', ') || '—' }}</span>
+                    </td>
+                    <td><span class="badge" :class="u.active !== false ? 'green' : 'gray'">{{ u.active !== false ? 'Hoạt động' : 'Đã khóa' }}</span></td>
+                    <td class="nowrap right">
+                      <button class="btn xs" @click="openUserModal(u)">Sửa</button>
+                      <button class="btn xs danger" style="margin-left:4px" @click="deleteUserAction(u)">Xóa</button>
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- 7.5 Cài đặt Email cảnh báo TCCS -->
+          <div v-else-if="settingsTab === 'notify'" class="card card-pad stack" style="max-width:640px">
+            <h2>📧 Thông báo Email khi TCCS sắp hết hạn</h2>
+            <p class="small muted">Apps Script tự động quét mỗi sáng 8:00 và gửi email cảnh báo khi TCCS còn <b>90 ngày, 30 ngày, 7 ngày</b> và <b>khi đã hết hạn</b> (mỗi mốc gửi 1 lần, không gửi lặp).</p>
+            <div>
+              <label class="f">Các email nhận cảnh báo bổ sung (ngoài Gmail Admin, cách nhau dấu phẩy)</label>
+              <textarea class="i" v-model="notifyEmailsText" placeholder="vd: ketoan@congty.vn, hosonhapkhau@congty.vn"></textarea>
+            </div>
+            <label class="row" style="cursor:pointer">
+              <input type="checkbox" v-model="notifyCompanyEmail" />
+              <span>Đồng thời gửi cảnh báo tới Email của công ty có sản phẩm sắp hết hạn</span>
+            </label>
+            <div><button class="btn primary" :disabled="saving" @click="saveNotifySettings">💾 Lưu cấu hình Email</button></div>
+          </div>
+
+          <!-- 7.6 Nhật ký hoạt động -->
+          <div v-else-if="settingsTab === 'logs'" class="card">
+            <div class="card-head">
+              <h2>Nhật ký truy cập & chỉnh sửa gần nhất</h2>
+              <button class="btn sm" @click="loadLogs">Làm mới</button>
+            </div>
+            <div class="tbl-wrap">
+              <table class="tbl compact">
+                <thead><tr><th>Thời gian</th><th>Email</th><th>Hành động</th><th>Chi tiết</th></tr></thead>
+                <tbody>
+                  <tr v-for="(l, i) in activityLogs" :key="i">
+                    <td class="small nowrap">{{ fmtDateTime(l.at) }}</td>
+                    <td><b>{{ l.email }}</b></td>
+                    <td>{{ l.action }}</td>
+                    <td class="small muted">{{ l.detail }}</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+      </main>
+    </div>
+  </div>
+
+  <!-- ===================================================================
+       MODALS
+       =================================================================== -->
+
+  <!-- Modal: Tạo / Sửa Công ty -->
+  <div v-if="companyModal" class="overlay" @click.self="companyModal = null">
+    <div class="modal">
+      <div class="modal-head">
+        <h2>{{ companyModal.id ? 'Sửa thông tin công ty' : 'Tạo công ty mới' }}</h2>
+        <button class="btn xs ghost" @click="companyModal = null">✕</button>
+      </div>
+      <form @submit.prevent="saveCompanyModal">
+        <div class="modal-body stack">
+          <div class="grid g2">
+            <div class="field">
+              <label class="f req">Tên công ty</label>
+              <input class="i" v-model="companyModal.name" required />
+            </div>
+            <div class="field">
+              <label class="f">Mã số thuế</label>
+              <input class="i" v-model="companyModal.taxCode" />
+            </div>
+          </div>
+          <div>
+            <label class="f">Địa chỉ</label>
+            <input class="i" v-model="companyModal.address" />
+          </div>
+          <div class="grid g3">
+            <div class="field"><label class="f">Email</label><input class="i" v-model="companyModal.email" /></div>
+            <div class="field"><label class="f">Số điện thoại</label><input class="i" v-model="companyModal.phone" /></div>
+            <div class="field"><label class="f">Người liên hệ</label><input class="i" v-model="companyModal.contact" /></div>
+          </div>
+          <div>
+            <label class="f">Danh mục sản phẩm con</label>
+            <div class="row">
+              <input class="i" v-model="catInput" placeholder="Nhập tên danh mục rồi bấm Thêm..." @keydown.enter.prevent="addCategoryChip" />
+              <button type="button" class="btn" @click="addCategoryChip">Thêm</button>
+            </div>
+            <div class="chips mt-s">
+              <span v-for="(c, idx) in (companyModal.categories || [])" :key="c" class="chip">
+                {{ c }} <button type="button" @click="removeCategoryChip(idx)">×</button>
+              </span>
+            </div>
+          </div>
+        </div>
+        <div class="modal-foot">
+          <button type="button" class="btn" @click="companyModal = null">Hủy</button>
+          <button type="submit" class="btn primary" :disabled="saving">Lưu công ty</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal: Thêm / Sửa Sản phẩm đăng ký (MSTN & TCCS) -->
+  <div v-if="productModal" class="overlay" @click.self="productModal = null">
+    <div class="modal lg">
+      <div class="modal-head">
+        <h2>{{ productModal.id ? 'Cập nhật sản phẩm đăng ký' : 'Thêm sản phẩm đăng ký' }}</h2>
+        <button class="btn xs ghost" @click="productModal = null">✕</button>
+      </div>
+      <form @submit.prevent="saveProductModal">
+        <div class="modal-body stack">
+          <div class="grid g2">
+            <div class="field">
+              <label class="f req">Công ty</label>
+              <select class="i" v-model="productModal.companyId" required>
+                <option v-for="c in companies" :key="c.id" :value="c.id">{{ c.name }}</option>
+              </select>
+            </div>
+            <div class="field">
+              <label class="f req">Tên sản phẩm</label>
+              <input class="i" v-model="productModal.name" required />
+            </div>
+            <div class="field">
+              <label class="f">Mã số tiếp nhận (MSTN)</label>
+              <input class="i" v-model="productModal.mstn" placeholder="VD: 01-045678" />
+            </div>
+            <div class="field">
+              <label class="f">Hình thức</label>
+              <select class="i" v-model="productModal.form">
+                <option value="Nhập khẩu">Nhập khẩu</option>
+                <option value="Sản xuất trong nước">Sản xuất trong nước</option>
+              </select>
+            </div>
+            <div class="field">
+              <label class="f">Ngày đăng ký MSTN</label>
+              <input type="date" class="i" v-model="productModal.mstnDate" />
+            </div>
+            <div class="field">
+              <label class="f">Ngày công bố TCCS</label>
+              <input type="date" class="i" v-model="productModal.tccsDate" />
+              <div v-if="productModal.tccsDate" class="hint">
+                ➜ Ngày hết hạn TCCS (+5 năm): <b>{{ fmtDate(tccsInfo(productModal).expiry) }}</b>
+                ({{ tccsInfo(productModal).label }})
+              </div>
+            </div>
+            <div class="field">
+              <label class="f">Nhà sản xuất</label>
+              <input class="i" v-model="productModal.manufacturer" />
+            </div>
+            <div class="field">
+              <label class="f">Xuất xứ</label>
+              <input class="i" v-model="productModal.origin" placeholder="THAILAND / VIỆT NAM..." />
+            </div>
+            <div class="field">
+              <label class="f">Quy chuẩn kỹ thuật (QCVN)</label>
+              <select class="i" v-model="productModal.regulationId">
+                <option value="">— Chọn QCVN —</option>
+                <option v-for="r in regulations" :key="r.id" :value="r.id">{{ r.code }} – {{ r.name }}</option>
+              </select>
+            </div>
+            <div class="field">
+              <label class="f">Số hiệu TCCS / Ghi chú</label>
+              <input class="i" v-model="productModal.note" placeholder="VD: TCCS 01:2025/VNV" />
+            </div>
+          </div>
+        </div>
+        <div class="modal-foot">
+          <button type="button" class="btn" @click="productModal = null">Hủy</button>
+          <button type="submit" class="btn primary" :disabled="saving">Lưu sản phẩm</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal: Tạo Hồ sơ mới (chọn Nhập khẩu / Sản xuất trong nước + tự động điền) -->
+  <div v-if="createShModal" class="overlay" @click.self="createShModal = null">
+    <div class="modal lg">
+      <div class="modal-head">
+        <h2>Tạo hồ sơ theo dõi mới</h2>
+        <button class="btn xs ghost" @click="createShModal = null">✕</button>
+      </div>
+      <form @submit.prevent="submitCreateShipment">
+        <div class="modal-body stack">
+          <!-- Tab chọn loại sản phẩm -->
+          <div>
+            <label class="f">1. Chọn phân loại sản phẩm / quy trình</label>
+            <div class="seg">
+              <button type="button" :class="{ on: createShModal.type === 'import' }" @click="createShModal.type = 'import'">
+                🚢 Sản phẩm Nhập khẩu
+              </button>
+              <button type="button" :class="{ on: createShModal.type === 'domestic' }" @click="createShModal.type = 'domestic'">
+                🏭 Sản phẩm Sản xuất trong nước
+              </button>
+            </div>
+          </div>
+
+          <div class="grid g2">
+            <div class="field">
+              <label class="f req">2. Chọn Công ty</label>
+              <select class="i" v-model="createShModal.companyId" @change="onCreateCompanyChange" required>
+                <option v-for="c in companies" :key="c.id" :value="c.id">{{ c.name }}</option>
+              </select>
+            </div>
+            <div class="field">
+              <label class="f">3. Chọn nhanh Sản phẩm đã đăng ký (tự điền thông tin)</label>
+              <select class="i" v-model="createShModal.selectedProductId" @change="onCreateProductPick">
+                <option value="">— Hoặc nhập sản phẩm mới bên dưới —</option>
+                <option v-for="p in productsOfCompany(createShModal.companyId)" :key="p.id" :value="p.id">
+                  {{ p.name }} {{ p.mstn ? ('(MSTN: ' + p.mstn + ')') : '' }}
+                </option>
+              </select>
+            </div>
+          </div>
+
+          <!-- Thông tin công ty tự động hiển thị -->
+          <div v-if="companyMap[createShModal.companyId]" class="infobox small">
+            <b>Thông tin công ty đã liên kết:</b> {{ companyMap[createShModal.companyId].name }}
+            <span v-if="companyMap[createShModal.companyId].taxCode"> · MST: {{ companyMap[createShModal.companyId].taxCode }}</span>
+            <div v-if="companyMap[createShModal.companyId].address">Địa chỉ: {{ companyMap[createShModal.companyId].address }}</div>
+          </div>
+
+          <div class="grid g2">
+            <div class="field">
+              <label class="f req">Tên lô / Tiêu đề theo dõi</label>
+              <input class="i" v-model="createShModal.title" placeholder="VD: BIO MAC – Lô tháng 12" required />
+            </div>
+            <div class="field">
+              <label class="f">Tên hàng hóa / Sản phẩm</label>
+              <input class="i" v-model="createShModal.itemName" placeholder="Tự lấy theo tiêu đề nếu để trống" />
+            </div>
+            <div class="field">
+              <label class="f">Nhà sản xuất</label>
+              <input class="i" v-model="createShModal.manufacturer" />
+            </div>
+            <div class="field">
+              <label class="f">Xuất xứ</label>
+              <input class="i" v-model="createShModal.origin" :placeholder="createShModal.type === 'domestic' ? 'VIỆT NAM' : 'THAILAND...'" />
+            </div>
+            <div class="field">
+              <label class="f">Quy chuẩn kỹ thuật</label>
+              <select class="i" v-model="createShModal.regulationId">
+                <option value="">— Chọn QCVN —</option>
+                <option v-for="r in regulations" :key="r.id" :value="r.id">{{ r.code }} – {{ r.name }}</option>
+              </select>
+            </div>
+            <div class="field" v-if="createShModal.type === 'import'">
+              <label class="f">Cửa khẩu nhập dự kiến</label>
+              <input class="i" v-model="createShModal.port" />
+            </div>
+            <div class="field" v-else>
+              <label class="f">Mã số tiếp nhận (nếu đã có)</label>
+              <input class="i" v-model="createShModal.mstn" />
+            </div>
+            <div class="field" style="grid-column:1 / -1">
+              <label class="f">Địa điểm tập kết hàng hóa</label>
+              <input class="i" v-model="createShModal.location" />
+            </div>
+          </div>
+        </div>
+        <div class="modal-foot">
+          <button type="button" class="btn" @click="createShModal = null">Hủy</button>
+          <button type="submit" class="btn primary" :disabled="saving">Tạo hồ sơ & Mở chi tiết →</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal: Thêm / Sửa Thông tin đăng nhập (mã hóa) -->
+  <div v-if="credModal" class="overlay" @click.self="credModal = null">
+    <div class="modal">
+      <div class="modal-head">
+        <h2>{{ credModal.id ? 'Sửa thông tin đăng nhập' : 'Thêm thông tin đăng nhập' }}</h2>
+        <button class="btn xs ghost" @click="credModal = null">✕</button>
+      </div>
+      <form @submit.prevent="saveCredModal">
+        <div class="modal-body stack">
+          <div class="grid g2">
+            <div class="field">
+              <label class="f">Công ty</label>
+              <select class="i" v-model="credModal.companyId">
+                <option value="">— Dùng chung —</option>
+                <option v-for="c in companies" :key="c.id" :value="c.id">{{ c.name }}</option>
+              </select>
+            </div>
+            <div class="field">
+              <label class="f req">Tên web / Hệ thống</label>
+              <input class="i" v-model="credModal.siteName" placeholder="VD: Cổng Một cửa Quốc gia" required />
+            </div>
+          </div>
+          <div>
+            <label class="f">Link đăng nhập</label>
+            <input class="i" v-model="credModal.link" placeholder="https://..." />
+          </div>
+          <div class="grid g2">
+            <div class="field">
+              <label class="f">Tài khoản</label>
+              <input class="i" v-model="credModal.username" autocomplete="off" />
+            </div>
+            <div class="field">
+              <label class="f">Mật khẩu</label>
+              <div class="row">
+                <input :type="credModal.showPw ? 'text' : 'password'" class="i" v-model="credModal.password" autocomplete="new-password" />
+                <button type="button" class="btn sm" @click="credModal.showPw = !credModal.showPw">{{ credModal.showPw ? 'Ẩn' : 'Hiện' }}</button>
+              </div>
+            </div>
+          </div>
+          <div>
+            <label class="f">Ghi chú</label>
+            <textarea class="i" v-model="credModal.note"></textarea>
+          </div>
+        </div>
+        <div class="modal-foot">
+          <button type="button" class="btn" @click="credModal = null">Hủy</button>
+          <button type="submit" class="btn primary" :disabled="saving">🔐 Mã hóa & Lưu</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal: Đổi Master Password -->
+  <div v-if="rekeyModal" class="overlay" @click.self="rekeyModal = null">
+    <div class="modal">
+      <div class="modal-head">
+        <h2>🔑 Đổi Master Password</h2>
+        <button class="btn xs ghost" @click="rekeyModal = null">✕</button>
+      </div>
+      <form @submit.prevent="submitRekey">
+        <div class="modal-body stack">
+          <div class="small muted">Toàn bộ mật khẩu đã lưu sẽ được giải mã trên trình duyệt và mã hóa lại bằng Master Password mới.</div>
+          <div>
+            <label class="f req">Master Password mới</label>
+            <input type="password" class="i" v-model="rekeyModal.pw" required />
+          </div>
+          <div>
+            <label class="f req">Xác nhận Master Password mới</label>
+            <input type="password" class="i" v-model="rekeyModal.pw2" required />
+          </div>
+        </div>
+        <div class="modal-foot">
+          <button type="button" class="btn" @click="rekeyModal = null">Hủy</button>
+          <button type="submit" class="btn primary" :disabled="saving">Đổi & Mã hóa lại</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal: Quy chuẩn kỹ thuật -->
+  <div v-if="regModal" class="overlay" @click.self="regModal = null">
+    <div class="modal">
+      <div class="modal-head">
+        <h2>{{ regModal.id ? 'Sửa quy chuẩn kỹ thuật' : 'Thêm quy chuẩn kỹ thuật' }}</h2>
+        <button class="btn xs ghost" @click="regModal = null">✕</button>
+      </div>
+      <form @submit.prevent="saveRegModal">
+        <div class="modal-body stack">
+          <div>
+            <label class="f req">Mã Quy chuẩn</label>
+            <input class="i" v-model="regModal.code" placeholder="VD: QCVN 93:2025/BNNMT" required />
+          </div>
+          <div>
+            <label class="f req">Tên / Nội dung</label>
+            <input class="i" v-model="regModal.name" placeholder="Về thức ăn hỗn hợp..." required />
+          </div>
+          <div>
+            <label class="f">Link file PDF trên Google Drive</label>
+            <input class="i" v-model="regModal.link" placeholder="https://drive.google.com/..." />
+          </div>
+          <div>
+            <label class="f">Ghi chú</label>
+            <textarea class="i" v-model="regModal.note"></textarea>
+          </div>
+        </div>
+        <div class="modal-foot">
+          <button type="button" class="btn" @click="regModal = null">Hủy</button>
+          <button type="submit" class="btn primary" :disabled="saving">Lưu</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal: Phân quyền Gmail -->
+  <div v-if="userModal" class="overlay" @click.self="userModal = null">
+    <div class="modal">
+      <div class="modal-head">
+        <h2>Phân quyền tài khoản Gmail</h2>
+        <button class="btn xs ghost" @click="userModal = null">✕</button>
+      </div>
+      <form @submit.prevent="saveUserModal">
+        <div class="modal-body stack">
+          <div class="grid g2">
+            <div class="field">
+              <label class="f req">Địa chỉ Gmail</label>
+              <input class="i" v-model="userModal.id" placeholder="ten@gmail.com" required />
+            </div>
+            <div class="field">
+              <label class="f">Tên người dùng / Đối tác</label>
+              <input class="i" v-model="userModal.name" />
+            </div>
+          </div>
+          <div>
+            <label class="f req">Vai trò truy cập</label>
+            <select class="i" v-model="userModal.role">
+              <option value="viewer">Đối tác (Viewer – Chỉ xem công ty được chỉ định)</option>
+              <option value="editor">Biên tập viên (Editor – Sửa hồ sơ, không xem mật khẩu)</option>
+              <option value="admin">Quản trị viên (Admin – Toàn quyền)</option>
+            </select>
+          </div>
+          <div v-if="userModal.role === 'viewer'">
+            <label class="f req">Chỉ cho phép xem hồ sơ của công ty:</label>
+            <div class="stack mt-s" style="max-height:160px;overflow-y:auto;border:1px solid var(--line);border-radius:8px;padding:10px">
+              <label v-for="c in companies" :key="c.id" class="row" style="cursor:pointer">
+                <input type="checkbox" :checked="(userModal.companyIds || []).indexOf(c.id) >= 0" @change="toggleUserCompany(c.id)" />
+                <span>{{ c.name }}</span>
+              </label>
+            </div>
+          </div>
+          <label class="row" style="cursor:pointer">
+            <input type="checkbox" v-model="userModal.active" />
+            <span>Cho phép đăng nhập</span>
+          </label>
+        </div>
+        <div class="modal-foot">
+          <button type="button" class="btn" @click="userModal = null">Hủy</button>
+          <button type="submit" class="btn primary" :disabled="saving">Lưu phân quyền</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- TOASTS -->
+  <div class="toasts">
+    <div v-for="t in toasts" :key="t.id" class="toast" :class="t.kind">{{ t.msg }}</div>
+  </div>
+
+</div>
+
+<script src="js/vendor/vue.global.prod.js"></script>
+<script src="js/config.js"></script>
+<script src="js/core.js"></script>
+<script src="js/crypto.js"></script>
+<script src="js/export.js"></script>
+<script src="js/api.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>
