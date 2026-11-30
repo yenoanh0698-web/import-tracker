@@ -127,7 +127,7 @@
         <section v-if="route.page === 'overview'">
           <div class="page-head">
             <div>
-              <h1>Overview – Tổng quan tiến độ hồ sơ</h1>
+              <h1 class="page-title">Overview – Tổng quan tiến độ</h1>
               <div class="sub">Tập trung theo dõi các lô đang trong quá trình nhập khẩu / đăng ký & cảnh báo hạn TCCS</div>
             </div>
             <div class="row" v-if="canEdit">
@@ -138,7 +138,7 @@
           <!-- Thanh việc cần chú ý ngay -->
           <div class="alerts">
             <div v-if="expiringProducts.length" class="alert-chip red" @click="go('#/companies')">
-              🔴 {{ expiringProducts.length }} sản phẩm TCCS sắp hết hạn (≤ 3 tháng) / đã hết hạn
+              🔴 {{ expiringProducts.length }} sản phẩm sắp/đã hết hạn TCCS
             </div>
             <div v-if="errorShipments.length" class="alert-chip orange" @click="shOnlyIssues = true; go('#/shipments')">
               ⚠️ {{ errorShipments.length }} lô hàng đang có lỗi chứng từ cần xử lý
@@ -265,7 +265,7 @@
           <!-- Bảng cảnh báo TCCS sắp hết hạn / đã hết hạn -->
           <div class="card mt">
             <div class="card-head">
-              <h2>🔴 Cảnh báo hạn TCCS (≤ 3 tháng trước mốc 5 năm hoặc đã hết hạn)</h2>
+              <h2>🔴 Cảnh báo thời hạn TCCS</h2>
               <span class="muted small">Hệ thống tự gửi email lúc 8:00 sáng ở các mốc 90 / 30 / 7 ngày & khi hết hạn</span>
             </div>
             <div class="tbl-wrap">
@@ -311,9 +311,9 @@
               <h1>Quản lý Công ty</h1>
               <div class="sub">Chọn công ty để xem thông tin đã lưu, danh mục sản phẩm đăng ký (MSTN / TCCS) và các lô hàng</div>
             </div>
-            <div class="row">
+            <div class="row wrap co-actions">
               <div class="search">
-                <input class="i" v-model="coSearch" placeholder="Tìm tên công ty, MST, danh mục..." style="width:250px" />
+                <input class="i" v-model="coSearch" placeholder="Tìm tên công ty, MST, danh mục..." style="min-width:140px;width:220px" />
               </div>
               <button v-if="canEdit" class="btn primary" @click="openCompanyModal(null)">+ Tạo công ty mới</button>
             </div>
@@ -1369,7 +1369,7 @@
             <button :class="{ on: settingsTab === 'checklists' }" @click="settingsTab = 'checklists'; loadChecklistDraft()">✅ Checklist mẫu</button>
             <button :class="{ on: settingsTab === 'matrix' }" @click="settingsTab = 'matrix'">🧮 Ma trận đối chiếu</button>
             <button :class="{ on: settingsTab === 'users' }" @click="settingsTab = 'users'">👥 Phân quyền Gmail</button>
-            <button :class="{ on: settingsTab === 'notify' }" @click="settingsTab = 'notify'">📧 Email cảnh báo TCCS</button>
+            <button :class="{ on: settingsTab === 'notify' }" @click="settingsTab = 'notify'">📧 Cảnh báo thời hạn TCCS</button>
             <button :class="{ on: settingsTab === 'logs' }" @click="settingsTab = 'logs'; loadLogs()">🛡️ Nhật ký hoạt động</button>
           </div>
 
@@ -1384,9 +1384,9 @@
                   <h2>🚢 Quy trình Nhập khẩu</h2>
                   <button class="btn xs" @click="addStage(wfDraftImport)">+ Thêm giai đoạn</button>
                 </div>
-                <div v-for="(st, i) in wfDraftImport" :key="st.id" class="row">
-                  <input type="color" v-model="st.color" style="width:34px;height:34px;border:0;padding:0;background:none;cursor:pointer" />
-                  <input class="i" v-model="st.name" />
+                <div v-for="(st, i) in wfDraftImport" :key="st.id" class="row stage-row">
+                  <input type="color" v-model="st.color" class="color-pick" style="width:34px;height:34px;flex-shrink:0;border:0;padding:0;background:none;cursor:pointer;border-radius:6px" />
+                  <input class="i" v-model="st.name" style="min-width:0;flex:1" />
                   <span v-if="i === wfDraftImport.length - 1" class="badge green">Bước cuối</span>
                   <button class="btn xs icon" @click="moveItem(wfDraftImport, i, -1)" :disabled="i === 0">↑</button>
                   <button class="btn xs icon" @click="moveItem(wfDraftImport, i, 1)" :disabled="i === wfDraftImport.length - 1">↓</button>
@@ -1399,9 +1399,9 @@
                   <h2>🏭 Quy trình Sản xuất trong nước</h2>
                   <button class="btn xs" @click="addStage(wfDraftDomestic)">+ Thêm giai đoạn</button>
                 </div>
-                <div v-for="(st, i) in wfDraftDomestic" :key="st.id" class="row">
-                  <input type="color" v-model="st.color" style="width:34px;height:34px;border:0;padding:0;background:none;cursor:pointer" />
-                  <input class="i" v-model="st.name" />
+                <div v-for="(st, i) in wfDraftDomestic" :key="st.id" class="row stage-row">
+                  <input type="color" v-model="st.color" class="color-pick" style="width:34px;height:34px;flex-shrink:0;border:0;padding:0;background:none;cursor:pointer;border-radius:6px" />
+                  <input class="i" v-model="st.name" style="min-width:0;flex:1" />
                   <span v-if="i === wfDraftDomestic.length - 1" class="badge green">Bước cuối</span>
                   <button class="btn xs icon" @click="moveItem(wfDraftDomestic, i, -1)" :disabled="i === 0">↑</button>
                   <button class="btn xs icon" @click="moveItem(wfDraftDomestic, i, 1)" :disabled="i === wfDraftDomestic.length - 1">↓</button>
@@ -1523,9 +1523,9 @@
             </div>
           </div>
 
-          <!-- 7.5 Cài đặt Email cảnh báo TCCS -->
+          <!-- 7.5 Cảnh báo thời hạn TCCS -->
           <div v-else-if="settingsTab === 'notify'" class="card card-pad stack" style="max-width:640px">
-            <h2>📧 Thông báo Email khi TCCS sắp hết hạn</h2>
+            <h2>📧 Cảnh báo thời hạn TCCS</h2>
             <p class="small muted">Apps Script tự động quét mỗi sáng 8:00 và gửi email cảnh báo khi TCCS còn <b>90 ngày, 30 ngày, 7 ngày</b> và <b>khi đã hết hạn</b> (mỗi mốc gửi 1 lần, không gửi lặp).</p>
             <div>
               <label class="f">Các email nhận cảnh báo bổ sung (ngoài Gmail Admin, cách nhau dấu phẩy)</label>
