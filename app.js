@@ -370,6 +370,16 @@
     },
 
     methods: {
+      upsertItem: function (list, item) {
+        if (!list || !item) return;
+        var idx = -1;
+        for (var i = 0; i < list.length; i++) {
+          if (list[i].id === item.id) { idx = i; break; }
+        }
+        if (idx >= 0) list.splice(idx, 1, item);
+        else list.unshift(item);
+      },
+
       // =============================================================== Tiện ích hiển thị
       fmtDate: Core.fmtDate,
       tccsInfo: Core.tccsInfo,
@@ -790,10 +800,12 @@
         this.saving = true;
         try {
           var r = await Api.call('saveCompany', { company: this.companyModal });
+          var saved = r.company;
           this.companyModal = null;
-          await this.loadBootstrap();
+          this.upsertItem(this.companies, saved);
+          this.dataVersion = String(Date.now());
           this.toast('Đã lưu thông tin công ty.', 'ok');
-          if (this.route.page === 'companies') this.go('#/companies/' + r.company.id);
+          if (this.route.page === 'companies') this.go('#/companies/' + saved.id);
         } catch (err) {
           this.toast(err.message, 'error');
         } finally {
@@ -804,7 +816,9 @@
         if (!confirm('Xóa công ty "' + co.name + '" cùng các sản phẩm đăng ký của công ty này?')) return;
         try {
           await Api.call('deleteCompany', { id: co.id });
-          await this.loadBootstrap();
+          this.companies = this.companies.filter(function (x) { return x.id !== co.id; });
+          this.products = this.products.filter(function (p) { return p.companyId !== co.id; });
+          this.dataVersion = String(Date.now());
           this.toast('Đã xóa công ty.', 'ok');
           this.go('#/companies');
         } catch (err) {
@@ -822,9 +836,10 @@
       saveProductModal: async function () {
         this.saving = true;
         try {
-          await Api.call('saveProduct', { product: this.productModal });
+          var r = await Api.call('saveProduct', { product: this.productModal });
           this.productModal = null;
-          await this.loadBootstrap();
+          this.upsertItem(this.products, r.product);
+          this.dataVersion = String(Date.now());
           this.toast('Đã lưu sản phẩm đăng ký.', 'ok');
         } catch (err) {
           this.toast(err.message, 'error');
@@ -836,7 +851,8 @@
         if (!confirm('Xóa sản phẩm "' + p.name + '" khỏi danh sách đăng ký?')) return;
         try {
           await Api.call('deleteProduct', { id: p.id });
-          await this.loadBootstrap();
+          this.products = this.products.filter(function (x) { return x.id !== p.id; });
+          this.dataVersion = String(Date.now());
           this.toast('Đã xóa sản phẩm.', 'ok');
         } catch (err) {
           this.toast(err.message, 'error');
@@ -1066,11 +1082,15 @@
             docs: docs,
             items: [firstItem]
           });
+          var created = r.shipment;
           this.createShModal = null;
           this.shType = m.type;
-          await this.loadBootstrap();
-          this.toast('Đã tạo hồ sơ ' + r.shipment.code, 'ok');
-          this.go('#/shipments/' + r.shipment.id);
+          this.shipments.unshift(created);
+          this.curShipment = Core.clone(created);
+          this.curShipmentOrigJson = JSON.stringify(created);
+          this.dataVersion = String(Date.now());
+          this.toast('Đã tạo hồ sơ ' + created.code, 'ok');
+          this.go('#/shipments/' + created.id);
         } catch (err) {
           this.toast(err.message, 'error');
         } finally {
@@ -1101,11 +1121,19 @@
         var stages = this.stagesForShipment(s);
         var isDone = Core.isDoneStage(stages, stage.id);
         if (isDone && !confirm('Chuyển hồ sơ ' + s.code + ' sang "' + stage.name + '" và đưa vào tab Lưu trữ?')) return;
+        // Optimistic UI: chuyển thẻ ngay lập tức không cần đợi mạng
+        var oldStageId = s.stageId;
+        var oldCompletedAt = s.completedAt;
+        s.stageId = stage.id;
+        if (isDone && !s.completedAt) s.completedAt = Core.nowIso();
         try {
-          await Api.call('moveShipment', { id: id, stageId: stage.id });
-          await this.loadBootstrap();
+          var r = await Api.call('moveShipment', { id: id, stageId: stage.id });
+          if (r && r.shipment) this.upsertItem(this.shipments, r.shipment);
+          this.dataVersion = String(Date.now());
           this.toast(isDone ? ('Hồ sơ ' + s.code + ' đã hoàn tất và chuyển sang Lưu trữ.') : ('Đã chuyển sang: ' + stage.name), 'ok');
         } catch (err) {
+          s.stageId = oldStageId;
+          s.completedAt = oldCompletedAt;
           this.toast(err.message, 'error');
         }
       },
@@ -1246,10 +1274,12 @@
         this.saving = true;
         try {
           var r = await Api.call('saveShipment', { shipment: this.curShipment, note: historyNote || '' });
-          await this.loadBootstrap();
-          this.curShipment = Core.clone(r.shipment);
+          var saved = r.shipment;
+          this.curShipment = Core.clone(saved);
           this.curShipmentOrigJson = JSON.stringify(this.curShipment);
-          this.toast('Đã lưu hồ sơ ' + r.shipment.code, 'ok');
+          this.upsertItem(this.shipments, saved);
+          this.dataVersion = String(Date.now());
+          this.toast('Đã lưu hồ sơ ' + saved.code, 'ok');
         } catch (err) {
           this.toast(err.message, 'error');
         } finally {
@@ -1263,7 +1293,8 @@
         if (!confirm('Nhân bản "' + s.code + '" thành hồ sơ mới (giữ thông tin hàng hóa, đặt lại checklist)?')) return;
         try {
           var r = await Api.call('cloneShipment', { id: s.id });
-          await this.loadBootstrap();
+          this.shipments.unshift(r.shipment);
+          this.dataVersion = String(Date.now());
           this.toast('Đã tạo bản sao: ' + r.shipment.code, 'ok');
           this.go('#/shipments/' + r.shipment.id);
         } catch (err) {
@@ -1273,8 +1304,9 @@
       reopenShipmentAction: async function (s) {
         if (!confirm('Mở lại hồ sơ "' + s.code + '" để tiếp tục xử lý?')) return;
         try {
-          await Api.call('reopenShipment', { id: s.id });
-          await this.loadBootstrap();
+          var r = await Api.call('reopenShipment', { id: s.id });
+          this.upsertItem(this.shipments, r.shipment);
+          this.dataVersion = String(Date.now());
           this.toast('Đã đưa hồ sơ quay lại danh sách đang xử lý.', 'ok');
           this.go('#/shipments/' + s.id);
         } catch (err) {
@@ -1285,8 +1317,9 @@
         if (!confirm('Xóa vĩnh viễn hồ sơ "' + s.code + '"? Thao tác này không thể hoàn tác.')) return;
         try {
           await Api.call('deleteShipment', { id: s.id });
+          this.shipments = this.shipments.filter(function (x) { return x.id !== s.id; });
           this.curShipmentOrigJson = JSON.stringify(this.curShipment);
-          await this.loadBootstrap();
+          this.dataVersion = String(Date.now());
           this.toast('Đã xóa hồ sơ.', 'ok');
           this.go('#/shipments');
         } catch (err) {
@@ -1313,9 +1346,10 @@
       saveRegModal: async function () {
         this.saving = true;
         try {
-          await Api.call('saveRegulation', { regulation: this.regModal });
+          var r = await Api.call('saveRegulation', { regulation: this.regModal });
           this.regModal = null;
-          await this.loadBootstrap();
+          this.upsertItem(this.regulations, r.regulation);
+          this.dataVersion = String(Date.now());
           this.toast('Đã lưu quy chuẩn kỹ thuật.', 'ok');
         } catch (err) {
           this.toast(err.message, 'error');
@@ -1325,9 +1359,14 @@
       },
       deleteReg: async function (r) {
         if (!confirm('Xóa quy chuẩn "' + r.code + '"?')) return;
-        await Api.call('deleteRegulation', { id: r.id });
-        await this.loadBootstrap();
-        this.toast('Đã xóa quy chuẩn.', 'ok');
+        try {
+          await Api.call('deleteRegulation', { id: r.id });
+          this.regulations = this.regulations.filter(function (x) { return x.id !== r.id; });
+          this.dataVersion = String(Date.now());
+          this.toast('Đã xóa quy chuẩn.', 'ok');
+        } catch (err) {
+          this.toast(err.message, 'error');
+        }
       },
 
       // =============================================================== Cài đặt hệ thống (Admin)
@@ -1363,7 +1402,9 @@
         try {
           await Api.call('saveSetting', { key: 'stagesImport', value: this.wfDraftImport });
           await Api.call('saveSetting', { key: 'stagesDomestic', value: this.wfDraftDomestic });
-          await this.loadBootstrap();
+          this.settings.stagesImport = Core.clone(this.wfDraftImport);
+          this.settings.stagesDomestic = Core.clone(this.wfDraftDomestic);
+          this.dataVersion = String(Date.now());
           this.toast('Đã lưu quy trình.', 'ok');
         } catch (err) {
           this.toast(err.message, 'error');
@@ -1383,7 +1424,8 @@
         this.saving = true;
         try {
           await Api.call('saveSetting', { key: key, value: this.ckDraft });
-          await this.loadBootstrap();
+          this.settings[key] = Core.clone(this.ckDraft);
+          this.dataVersion = String(Date.now());
           this.toast('Đã lưu mẫu checklist (áp dụng cho hồ sơ tạo mới).', 'ok');
         } catch (err) {
           this.toast(err.message, 'error');
@@ -1407,7 +1449,8 @@
         this.saving = true;
         try {
           await Api.call('saveSetting', { key: 'crossCheck', value: this.mxDraft });
-          await this.loadBootstrap();
+          this.settings.crossCheck = Core.clone(this.mxDraft);
+          this.dataVersion = String(Date.now());
           this.toast('Đã lưu mẫu ma trận đối chiếu.', 'ok');
         } catch (err) {
           this.toast(err.message, 'error');
@@ -1427,9 +1470,10 @@
       saveUserModal: async function () {
         this.saving = true;
         try {
-          await Api.call('saveUser', { user: this.userModal });
+          var r = await Api.call('saveUser', { user: this.userModal });
           this.userModal = null;
-          await this.loadBootstrap();
+          this.upsertItem(this.users, r.user);
+          this.dataVersion = String(Date.now());
           this.toast('Đã lưu quyền truy cập Gmail.', 'ok');
         } catch (err) {
           this.toast(err.message, 'error');
@@ -1439,9 +1483,14 @@
       },
       deleteUserAction: async function (u) {
         if (!confirm('Thu hồi quyền truy cập của "' + u.id + '"?')) return;
-        await Api.call('deleteUser', { id: u.id });
-        await this.loadBootstrap();
-        this.toast('Đã xóa người dùng.', 'ok');
+        try {
+          await Api.call('deleteUser', { id: u.id });
+          this.users = this.users.filter(function (x) { return x.id !== u.id; });
+          this.dataVersion = String(Date.now());
+          this.toast('Đã xóa người dùng.', 'ok');
+        } catch (err) {
+          this.toast(err.message, 'error');
+        }
       },
 
       saveNotifySettings: async function () {
@@ -1450,7 +1499,9 @@
         try {
           await Api.call('saveSetting', { key: 'notifyEmails', value: emails });
           await Api.call('saveSetting', { key: 'notifyCompanyEmail', value: !!this.notifyCompanyEmail });
-          await this.loadBootstrap();
+          this.settings.notifyEmails = emails;
+          this.settings.notifyCompanyEmail = !!this.notifyCompanyEmail;
+          this.dataVersion = String(Date.now());
           this.toast('Đã lưu cài đặt email cảnh báo TCCS.', 'ok');
         } catch (err) {
           this.toast(err.message, 'error');
