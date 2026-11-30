@@ -40,8 +40,11 @@
   <!-- 3. GIAO DIỆN CHÍNH -->
   <div v-else class="app">
 
+    <!-- BACKDROP MOBILE -->
+    <div v-if="sidebarOpen" class="sidebar-backdrop" @click="closeSidebar" @touchstart="onSidebarTouchStart" @touchmove="onSidebarTouchMove" @touchend="onSidebarTouchEnd"></div>
+
     <!-- SIDEBAR -->
-    <aside class="sidebar" :class="{ open: sidebarOpen }">
+    <aside class="sidebar" :class="{ open: sidebarOpen }" @touchstart="onSidebarTouchStart" @touchmove="onSidebarTouchMove" @touchend="onSidebarTouchEnd">
       <div class="brand">
         <div class="brand-logo">IT</div>
         <div>
@@ -101,7 +104,7 @@
     <div class="main">
       <!-- Topbar trên điện thoại -->
       <div class="topbar">
-        <button @click="sidebarOpen = !sidebarOpen">☰</button>
+        <button @click="toggleSidebar" aria-label="Mở menu">☰</button>
         <b>Import Tracker</b>
       </div>
 
@@ -212,7 +215,7 @@
           <div class="grid g2">
             <div class="card">
               <div class="card-head">
-                <h2>📈 Báo cáo số lượng hồ sơ theo Công ty</h2>
+                <h2>📈 Báo cáo hồ sơ theo <span class="nowrap">Công ty</span></h2>
                 <div class="row">
                   <select class="i" style="width:auto;padding:5px 8px" v-model="ovType">
                     <option value="all">Tất cả loại</option>
@@ -1308,12 +1311,12 @@
         <section v-else-if="route.page === 'regulations'">
           <div class="page-head">
             <div>
-              <h1>📜 Danh mục Quy chuẩn kỹ thuật quốc gia (QCVN)</h1>
+              <h1>📜 Danh mục Quy chuẩn kỹ thuật <span class="nowrap">(QCVN)</span></h1>
               <div class="sub">Dùng để liên kết trực tiếp vào sản phẩm đăng ký và hàng hóa trong từng lô</div>
             </div>
-            <div class="row">
+            <div class="row wrap co-actions">
               <div class="search">
-                <input class="i" v-model="regSearch" placeholder="Tìm mã hoặc nội dung QCVN..." style="width:250px" />
+                <input class="i" v-model="regSearch" placeholder="Tìm mã hoặc nội dung QCVN..." style="min-width:140px;width:220px" />
               </div>
               <button v-if="canEdit" class="btn primary" @click="openRegModal(null)">+ Thêm quy chuẩn</button>
             </div>
@@ -1968,7 +1971,7 @@
       <span class="ico">🗂️</span>
       <span>Lưu trữ</span>
     </a>
-    <a href="#/menu" :class="{ active: mobileMenuOpen }" @click.prevent="mobileMenuOpen = !mobileMenuOpen; sidebarOpen = mobileMenuOpen">
+    <a href="#/menu" :class="{ active: sidebarOpen }" @click.prevent="toggleSidebar">
       <span class="ico">☰</span>
       <span>Menu</span>
     </a>

@@ -117,7 +117,9 @@
 
         // Mobile UI
         loginFallback: false,  // Hiện nút fallback trên iOS
-        mobileMenuOpen: false  // Trạng thái menu mobile
+        mobileMenuOpen: false, // Trạng thái menu mobile
+        _touchStartX: 0,
+        _touchStartY: 0
       };
     },
 
@@ -484,9 +486,40 @@
       },
 
       // =============================================================== Điều hướng (Hash Router)
+      toggleSidebar: function () {
+        this.sidebarOpen = !this.sidebarOpen;
+        this.mobileMenuOpen = this.sidebarOpen;
+      },
+
+      closeSidebar: function () {
+        this.sidebarOpen = false;
+        this.mobileMenuOpen = false;
+      },
+
+      onSidebarTouchStart: function (e) {
+        if (!e.touches || !e.touches.length) return;
+        this._touchStartX = e.touches[0].clientX;
+        this._touchStartY = e.touches[0].clientY;
+      },
+
+      onSidebarTouchMove: function (e) {
+        if (!this.sidebarOpen || !e.touches || !e.touches.length) return;
+        var dx = e.touches[0].clientX - this._touchStartX;
+        var dy = e.touches[0].clientY - this._touchStartY;
+        // Vuốt sang trái >= 45px và chủ yếu theo phương ngang -> ẩn menu
+        if (dx < -45 && Math.abs(dx) > Math.abs(dy) * 1.2) {
+          this.closeSidebar();
+        }
+      },
+
+      onSidebarTouchEnd: function () {
+        this._touchStartX = 0;
+        this._touchStartY = 0;
+      },
+
       go: function (hash) {
         if (this.shipmentDirty && !confirm('Bạn có thay đổi chưa lưu trong hồ sơ. Vẫn rời trang này?')) return;
-        this.sidebarOpen = false;
+        this.closeSidebar();
         if (location.hash === hash) this.parseHash();
         else location.hash = hash;
       },
