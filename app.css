@@ -320,3 +320,156 @@ table.tbl { width: 100%; border-collapse: collapse; }
   input.i, select.i, textarea.i { border: 0; padding: 0; }
 }
 .print-only { display: none; }
+
+/* ========== MOBILE ENHANCEMENTS ========== */
+
+/* Nút đăng nhập fallback cho iOS / mobile browser */
+.btn-login-fallback {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  width: 100%;
+  padding: 14px 20px;
+  background: #fff;
+  border: 2px solid #dadce0;
+  border-radius: 10px;
+  font-size: 15px;
+  font-weight: 600;
+  color: #3c4043;
+  cursor: pointer;
+  transition: background .15s, box-shadow .15s;
+  font-family: inherit;
+  margin-top: 4px;
+}
+.btn-login-fallback:hover { background: #f8f9fa; box-shadow: 0 1px 4px rgba(0,0,0,.1); }
+.btn-login-fallback:active { background: #f1f3f4; }
+.btn-login-fallback:disabled { opacity: .6; cursor: not-allowed; }
+
+/* Bottom navigation bar - chỉ hiện trên mobile */
+.bottom-nav {
+  display: none; /* Ẩn trên desktop */
+}
+
+@media (max-width: 860px) {
+  /* Hiện bottom nav trên mobile */
+  .bottom-nav {
+    display: flex;
+    position: fixed;
+    bottom: 0;
+    left: 0;
+    right: 0;
+    height: 60px;
+    background: var(--nav);
+    border-top: 1px solid rgba(255,255,255,.1);
+    z-index: 50;
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+  .bottom-nav a {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    color: rgba(255,255,255,.6);
+    text-decoration: none;
+    font-size: 10px;
+    font-weight: 500;
+    padding: 6px 4px;
+    position: relative;
+    transition: color .15s;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .bottom-nav a .ico { font-size: 20px; line-height: 1; }
+  .bottom-nav a.active { color: #fff; }
+  .bottom-nav a.active::after {
+    content: '';
+    position: absolute;
+    top: 0; left: 15%; right: 15%;
+    height: 2px;
+    background: var(--primary-100);
+    border-radius: 0 0 2px 2px;
+  }
+  /* Badge số lượng trên bottom nav */
+  .bn-badge {
+    position: absolute;
+    top: 4px; right: calc(50% - 18px);
+    background: var(--primary);
+    color: #fff;
+    font-size: 10px;
+    font-weight: 700;
+    min-width: 16px;
+    height: 16px;
+    padding: 0 4px;
+    border-radius: 99px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .bn-badge.red { background: var(--red); }
+
+  /* Content thêm padding bottom để không bị che bởi bottom nav */
+  .content { padding-bottom: calc(60px + env(safe-area-inset-bottom, 0px) + 16px) !important; }
+  .savebar { bottom: calc(60px + env(safe-area-inset-bottom, 0px)); }
+
+  /* Sidebar overlay backdrop */
+  .sidebar.open::before {
+    content: '';
+    position: fixed;
+    inset: 0;
+    background: rgba(0,0,0,.4);
+    z-index: -1;
+  }
+
+  /* Login card mobile tối ưu */
+  .login-card { padding: 28px 20px; }
+
+  /* Modal full-screen trên mobile nhỏ */
+  .modal {
+    max-height: 92vh;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  /* Kanban: cho phép cuộn ngang mượt trên mobile */
+  .kanban {
+    -webkit-overflow-scrolling: touch;
+    scroll-snap-type: x mandatory;
+  }
+  .col { scroll-snap-align: start; }
+
+  /* Touch targets tối thiểu 44px */
+  .btn, button, a.btn, select.i {
+    min-height: 44px;
+  }
+  input.i, textarea.i {
+    font-size: 16px !important; /* Ngăn iOS zoom khi focus */
+  }
+
+  /* Bảng cuộn ngang */
+  .tbl-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+
+  /* Tab pills cuộn ngang */
+  .secnav { overflow-x: auto; -webkit-overflow-scrolling: touch; white-space: nowrap; flex-wrap: nowrap; }
+}
+
+@media (max-width: 480px) {
+  /* Modal chiếm toàn màn hình trên điện thoại nhỏ */
+  .modal {
+    border-radius: 16px 16px 0 0;
+    position: fixed !important;
+    bottom: 0 !important;
+    left: 0 !important;
+    right: 0 !important;
+    top: auto !important;
+    max-height: 90vh;
+    margin: 0 !important;
+    max-width: none !important;
+  }
+  .overlay {
+    align-items: flex-end !important;
+  }
+  /* Header tổng quan: stack dọc */
+  .g2.overview-stats { grid-template-columns: repeat(2, 1fr); }
+}

@@ -1,4 +1,4 @@
-/**
+﻿/**
  * app.js – Ứng dụng Vue 3 điều khiển toàn bộ giao diện Import Tracker.
  */
 (function () {
@@ -113,7 +113,11 @@
         notifyCompanyEmail: false,
 
         // Thông báo góc màn hình
-        toasts: []
+        toasts: [],
+
+        // Mobile UI
+        loginFallback: false,  // Hiện nút fallback trên iOS
+        mobileMenuOpen: false  // Trạng thái menu mobile
       };
     },
 
@@ -535,6 +539,10 @@
           }
         });
 
+        // Xu ly OAuth redirect tu manualGoogleLogin (mobile implicit flow)
+        var redirectHandled = await this.handleOAuthRedirect();
+        if (redirectHandled) return;
+
         if (!this.isDemo && !Api.getSession()) {
           this.booting = false;
           this.needsLogin = true;
@@ -557,7 +565,10 @@
         // Thư viện Google Sign-In tải bất đồng bộ -> chờ tối đa ~15 giây
         if (!window.google || !window.google.accounts || !window.google.accounts.id) {
           if (attempt < 50) setTimeout(function () { self.renderGoogleButton(attempt + 1); }, 300);
-          else this.loginError = 'Không tải được thư viện đăng nhập Google. Kiểm tra kết nối mạng hoặc trình chặn quảng cáo.';
+          else {
+            this.loginError = 'Không tải được thư viện đăng nhập Google. Kiểm tra kết nối mạng hoặc trình chặn quảng cáo.';
+            this.loginFallback = true; // Hiện nút fallback khi không load được GIS
+          }
           return;
         }
         google.accounts.id.initialize({
@@ -576,10 +587,88 @@
             } finally {
               self.busy = false;
             }
-          }
+          },
+          ux_mode: 'popup' // Dùng popup cho desktop, mobile sẽ fallback redirect
         });
+
+        var isMobile = /Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
         var el = document.getElementById('google-signin-btn');
-        if (el) google.accounts.id.renderButton(el, { theme: 'filled_blue', size: 'large', width: 300, text: 'signin_with' });
+
+        if (isMobile) {
+          // Trên mobile: thử One Tap trước, nếu bị chặn thì hiện nút fallback redirect
+          google.accounts.id.prompt(function (notification) {
+            if (notification.isNotDisplayed() || notification.isSkippedMoment()) {
+              // One Tap không hiện được (iOS Safari, trình duyệt in-app) -> hiện nút fallback
+              self.loginFallback = true;
+              // Vẫn render nút Google chuẩn nếu container còn đó
+              if (el) {
+                google.accounts.id.renderButton(el, {
+                  theme: 'filled_blue', size: 'large',
+                  width: Math.min(300, window.innerWidth - 60),
+                  text: 'signin_with'
+                });
+              }
+            }
+          });
+        } else {
+          // Desktop: render nút Google chuẩn + kích hoạt One Tap
+          if (el) google.accounts.id.renderButton(el, { theme: 'filled_blue', size: 'large', width: 300, text: 'signin_with' });
+          google.accounts.id.prompt();
+        }
+      },
+
+      // Nút đăng nhập fallback dùng redirect (cho iOS/mobile browser)
+      manualGoogleLogin: function () {
+        var clientId = window.APP_CONFIG.CLIENT_ID;
+        if (!clientId) { this.loginError = 'Chưa cấu hình CLIENT_ID.'; return; }
+        // Lưu trạng thái để sau khi redirect về xử lý token
+        var redirectUri = encodeURIComponent(location.origin + location.pathname);
+        var scope = encodeURIComponent('openid email profile');
+        var state = encodeURIComponent(location.hash || '#/overview');
+        var url = 'https://accounts.google.com/o/oauth2/v2/auth'
+          + '?client_id=' + encodeURIComponent(clientId)
+          + '&redirect_uri=' + redirectUri
+          + '&response_type=token+id_token'
+          + '&scope=' + scope
+          + '&nonce=' + Math.random().toString(36).slice(2)
+          + '&state=' + state
+          + '&prompt=select_account';
+        location.href = url;
+      },
+
+      // Xử lý redirect từ Google OAuth (implicit flow cho mobile)
+      handleOAuthRedirect: async function () {
+        var hash = location.hash;
+        // Kiểm tra nếu URL chứa id_token từ redirect
+        var params = {};
+        // OAuth redirect trả về fragment #access_token=...&id_token=...
+        var fragment = location.href.split('#')[1] || '';
+        fragment.split('&').forEach(function (p) {
+          var kv = p.split('=');
+          if (kv.length === 2) params[decodeURIComponent(kv[0])] = decodeURIComponent(kv[1]);
+        });
+        if (params.id_token) {
+          this.busy = true;
+          this.booting = false;
+          this.needsLogin = true;
+          try {
+            await Api.loginWithGoogleToken(params.id_token);
+            this.needsLogin = false;
+            // Khôi phục hash route ban đầu
+            var origHash = params.state || '#/overview';
+            location.hash = origHash;
+            await this.loadBootstrap();
+            this.parseHash();
+            this.startPolling();
+          } catch (err) {
+            this.loginError = err.message || String(err);
+            this.loginFallback = true;
+          } finally {
+            this.busy = false;
+          }
+          return true; // Đã xử lý redirect
+        }
+        return false;
       },
 
       loadBootstrap: async function () {
