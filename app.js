@@ -1,4 +1,4 @@
-﻿/**
+/**
  * app.js – Ứng dụng Vue 3 điều khiển toàn bộ giao diện Import Tracker.
  */
 (function () {
@@ -164,6 +164,7 @@
         return this.products.map(function (p) {
           return Object.assign({}, p, {
             _tccs: Core.tccsInfo(p),
+            tccsPublished: Core.isTccsPublished(p),
             _companyName: (self.companyMap[p.companyId] && self.companyMap[p.companyId].name) || ''
           });
         });
@@ -172,6 +173,12 @@
         return this.productsWithTccs.filter(function (p) {
           return p._tccs.level === 'warn' || p._tccs.level === 'expired';
         }).sort(function (a, b) { return (a._tccs.daysLeft || 0) - (b._tccs.daysLeft || 0); });
+      },
+      noMstnProducts: function () {
+        return this.productsWithTccs.filter(function (p) { return !String(p.mstn || '').trim(); });
+      },
+      noPubTccsProducts: function () {
+        return this.productsWithTccs.filter(function (p) { return !Core.isTccsPublished(p); });
       },
       overdueShipments: function () {
         var t = Core.today();
@@ -829,9 +836,10 @@
       openProductModal: function (prod, defaultCompanyId) {
         this.productModal = prod ? Core.clone(prod) : {
           id: '', companyId: defaultCompanyId || (this.companies[0] && this.companies[0].id) || '',
-          mstn: '', name: '', form: 'Nhập khẩu', mstnDate: '', tccsDate: '',
-          manufacturer: '', origin: '', regulationId: '', note: ''
+          mstn: '', name: '', spec: '', form: 'Nhập khẩu', mstnDate: '', tccsDate: '',
+          manufacturer: '', origin: '', regulationId: '', note: '', tccsCode: '', tccsPublished: false
         };
+        if (prod) this.productModal.tccsPublished = Core.isTccsPublished(prod);
       },
       saveProductModal: async function () {
         this.saving = true;
@@ -1030,10 +1038,11 @@
         var p = this.products.filter(function (x) { return x.id === m.selectedProductId; })[0];
         if (!p) return;
         m.itemName = p.name || '';
+        m.spec = p.spec || '';
         m.manufacturer = p.manufacturer || '';
         m.origin = p.origin || (m.type === 'domestic' ? 'VIỆT NAM' : '');
         m.regulationId = p.regulationId || '';
-        m.tccs = p.note || '';
+        m.tccs = p.tccsCode || p.note || '';
         m.mstn = p.mstn || '';
         if (!m.title) m.title = p.name;
       },
@@ -1187,10 +1196,45 @@
         var p = this.products.filter(function (x) { return x.id === it.productId; })[0];
         if (!p) return;
         it.name = p.name || it.name;
+        it.spec = p.spec || it.spec;
         it.manufacturer = p.manufacturer || it.manufacturer;
         it.origin = p.origin || it.origin;
         it.regulationId = p.regulationId || it.regulationId;
-        it.tccs = p.note || it.tccs;
+        it.tccs = p.tccsCode || p.note || it.tccs;
+      },
+      // Thông tin MSTN / TCCS của các SP liên kết, hiển thị trong checklist "Đăng ký & Công bố"
+      ckRegInfo: function (clItem) {
+        var n = Core.norm(clItem && clItem.name);
+        var isTccs = n.indexOf('công bố tccs') >= 0;
+        var isReg = isTccs || n.indexOf('hợp quy') >= 0 || n.indexOf('mã số tiếp nhận') >= 0;
+        if (!isReg || !this.curShipment) return [];
+        var self = this, seen = {};
+        return (this.curShipment.items || []).filter(function (it) {
+          if (!it.productId || seen[it.productId]) return false;
+          seen[it.productId] = 1; return true;
+        }).map(function (it) {
+          var p = self.products.filter(function (x) { return x.id === it.productId; })[0];
+          if (!p) return null;
+          return { id: p.id, name: p.name, mstn: p.mstn || '', pub: Core.isTccsPublished(p), tccsDate: p.tccsDate, isTccs: isTccs };
+        }).filter(Boolean);
+      },
+      // Bấm trạng thái checklist; nếu "Công bố TCCS" = Đạt -> tự đánh dấu sản phẩm đã công bố
+      setChecklistStatus: async function (clItem, status) {
+        clItem.status = status;
+        if (status !== 'ok' || !this.curShipment) return;
+        if (Core.norm(clItem.name).indexOf('công bố tccs') < 0) return;
+        var self = this;
+        var ids = {};
+        (this.curShipment.items || []).forEach(function (it) { if (it.productId) ids[it.productId] = 1; });
+        var targets = this.products.filter(function (p) { return ids[p.id] && !Core.isTccsPublished(p); });
+        for (var i = 0; i < targets.length; i++) {
+          try {
+            var upd = Object.assign({}, targets[i], { tccsPublished: true });
+            var r = await Api.call('saveProduct', { product: upd });
+            self.upsertItem(self.products, r.product);
+            self.toast('Đã đánh dấu "Đã công bố TCCS" cho: ' + r.product.name, 'ok');
+          } catch (err) { self.toast(err.message, 'error'); }
+        }
       },
       fillCompanyAddressToLocation: function () {
         if (this.curShipmentCompany && this.curShipmentCompany.address) {

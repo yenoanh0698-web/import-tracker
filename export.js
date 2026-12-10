@@ -130,16 +130,17 @@ window.Exporter = (function () {
       var info = Core.tccsInfo(p);
       var co = companyMap[p.companyId] || {};
       return [
-        i + 1, co.name || '', p.mstn || '', p.name || '', p.form || '',
-        Core.fmtDate(p.mstnDate), Core.fmtDate(p.tccsDate), Core.fmtDate(info.expiry),
+        i + 1, co.name || '', p.mstn || '', p.name || '', p.spec || '', p.form || '',
+        Core.fmtDate(p.mstnDate), Core.isTccsPublished(p) ? 'Đã công bố' : 'Chưa công bố', p.tccsCode || '',
+        Core.fmtDate(p.tccsDate), Core.fmtDate(info.expiry),
         info.daysLeft == null ? '' : info.daysLeft + ' ngày', info.label,
         p.manufacturer || '', p.origin || '', regLabel(p.regulationId)
       ];
     });
     var html = '<h2>DANH SÁCH SẢN PHẨM ĐĂNG KÝ & THEO DÕI HẠN TCCS</h2>' +
       buildTable([
-        'STT', 'Công ty', 'Mã số tiếp nhận (MSTN)', 'Sản phẩm', 'Hình thức',
-        'Ngày đăng ký MSTN', 'Ngày công bố TCCS', 'Ngày hết hạn TCCS (+5 năm)',
+        'STT', 'Công ty', 'Mã số tiếp nhận (MSTN)', 'Sản phẩm', 'Đặc tính kỹ thuật', 'Hình thức',
+        'Ngày đăng ký MSTN', 'Công bố TCCS', 'Mã TCCS công bố', 'Ngày công bố TCCS', 'Ngày hết hạn TCCS (+5 năm)',
         'Số ngày còn lại', 'Trạng thái', 'Nhà sản xuất', 'Xuất xứ', 'Quy chuẩn kỹ thuật'
       ], rows);
     downloadHtmlAsXls('San-pham-TCCS-' + Core.today() + '.xls', 'Sản phẩm đăng ký', html);

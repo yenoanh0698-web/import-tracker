@@ -209,6 +209,24 @@
                 <div class="t-sub">Danh mục QCVN BNNMT / BNNPTNT →</div>
               </div>
             </a>
+
+            <a class="tile" href="#/companies" @click.prevent="go('#/companies')">
+              <div class="t-ico" style="background:#fee2e2;color:#b91c1c">📋</div>
+              <div>
+                <div class="t-num">{{ noMstnProducts.length }}</div>
+                <div class="t-lbl">SP chưa đăng ký MSTN</div>
+                <div class="t-sub">Chưa có mã số tiếp nhận · {{ products.length - noMstnProducts.length }}/{{ products.length }} đã có →</div>
+              </div>
+            </a>
+
+            <a class="tile" href="#/companies" @click.prevent="go('#/companies')">
+              <div class="t-ico" style="background:#ffedd5;color:#c2410c">📢</div>
+              <div>
+                <div class="t-num">{{ noPubTccsProducts.length }}</div>
+                <div class="t-lbl">SP chưa công bố TCCS</div>
+                <div class="t-sub">{{ products.length - noPubTccsProducts.length }}/{{ products.length }} đã công bố →</div>
+              </div>
+            </a>
           </div>
 
           <!-- Báo cáo SL hồ sơ của các công ty & Tiến độ giai đoạn -->
@@ -427,6 +445,7 @@
                     <tr>
                       <th>Mã số tiếp nhận (MSTN)</th>
                       <th>Sản phẩm</th>
+                      <th>Đặc tính kỹ thuật</th>
                       <th>Hình thức</th>
                       <th>Ngày đăng ký MSTN</th>
                       <th>Ngày công bố TCCS</th>
@@ -438,7 +457,7 @@
                   </thead>
                   <tbody>
                     <tr v-if="!curCompanyProducts.length">
-                      <td :colspan="canEdit ? 9 : 8" class="empty">Chưa có sản phẩm đăng ký nào cho công ty này.</td>
+                      <td :colspan="canEdit ? 10 : 9" class="empty">Chưa có sản phẩm đăng ký nào cho công ty này.</td>
                     </tr>
                     <tr v-for="p in curCompanyProducts" :key="p.id" :class="{ danger: p._tccs.level === 'warn' || p._tccs.level === 'expired' }">
                       <td><b>{{ p.mstn || '—' }}</b></td>
@@ -446,6 +465,7 @@
                         <b>{{ p.name }}</b>
                         <div v-if="p.manufacturer || p.origin" class="small muted">{{ [p.manufacturer, p.origin].filter(Boolean).join(' · ') }}</div>
                       </td>
+                      <td>{{ p.spec || '—' }}</td>
                       <td>{{ p.form || '—' }}</td>
                       <td>{{ fmtDate(p.mstnDate) || '—' }}</td>
                       <td>{{ fmtDate(p.tccsDate) || '—' }}</td>
@@ -455,9 +475,14 @@
                         <span v-else-if="p._tccs.level === 'warn'" class="badge red">🔴 Sắp hết hạn (còn {{ p._tccs.daysLeft }} ngày)</span>
                         <span v-else-if="p._tccs.level === 'expired'" class="badge red">🔴 Đã hết hạn ({{ -p._tccs.daysLeft }} ngày)</span>
                         <span v-else class="badge gray">Chưa nhập ngày TCCS</span>
+                        <div style="margin-top:3px">
+                          <span v-if="p.tccsPublished" class="badge green">✅ Đã công bố</span>
+                          <span v-else class="badge" style="background:#ffedd5;color:#c2410c">📢 Chưa công bố</span>
+                        </div>
                       </td>
                       <td class="small">
                         <div>{{ regCode(p.regulationId) }}</div>
+                        <div v-if="p.tccsCode"><b>{{ p.tccsCode }}</b></div>
                         <div class="muted">{{ p.note }}</div>
                       </td>
                       <td v-if="canEdit" class="nowrap right">
@@ -903,24 +928,7 @@
                       <label class="f">Ngày ký Sale Contract</label>
                       <input type="date" class="i" v-model="curShipment.docs.contractDate" />
                     </div>
-                    <div class="field">
-                      <label class="f">Tổng tiền Sale Contract</label>
-                      <div class="row">
-                        <input class="i" v-model="curShipment.docs.contractTotal" placeholder="0.00" />
-                        <select class="i" style="width:92px" v-model="curShipment.docs.contractCurrency">
-                          <option v-for="cur in currencies" :key="cur" :value="cur">{{ cur }}</option>
-                        </select>
-                      </div>
-                    </div>
-                    <div class="field">
-                      <label class="f">Tổng tiền Invoice</label>
-                      <div class="row">
-                        <input class="i" v-model="curShipment.docs.invoiceTotal" placeholder="0.00" />
-                        <select class="i" style="width:92px" v-model="curShipment.docs.invoiceCurrency">
-                          <option v-for="cur in currencies" :key="cur" :value="cur">{{ cur }}</option>
-                        </select>
-                      </div>
-                    </div>
+
                     <div class="field">
                       <label class="f">Số Invoice</label>
                       <input class="i" v-model="curShipment.docs.invoiceNo" placeholder="VD: INV-441" />
@@ -943,10 +951,7 @@
                     </div>
                   </fieldset>
 
-                  <!-- Cảnh báo tự động so khớp tổng tiền Contract vs Invoice -->
-                  <div v-if="totalMismatchInfo" :class="totalMismatchInfo.ok ? 'okbox small' : 'errbox small'">
-                    {{ totalMismatchInfo.ok ? '✅ ' : '⚠️ ' }}{{ totalMismatchInfo.msg }}
-                  </div>
+
                 </div>
               </div>
 
@@ -1005,8 +1010,7 @@
                       <th style="min-width:170px">Đặc tính kỹ thuật</th>
                       <th style="min-width:110px">Xuất xứ</th>
                       <th style="min-width:160px">Nhà sản xuất</th>
-                      <th v-if="curShipment.type !== 'domestic'" style="min-width:132px">Từ ngày</th>
-                      <th v-if="curShipment.type !== 'domestic'" style="min-width:132px">Đến ngày</th>
+
                       <th v-if="curShipment.type !== 'domestic'" style="min-width:150px">Cửa khẩu nhập</th>
                       <th style="min-width:90px">Khối lượng</th>
                       <th style="min-width:80px">ĐVT KL</th>
@@ -1032,8 +1036,7 @@
                       <td><input class="i" v-model="it.spec" :disabled="!canEdit" placeholder="VD: dung dịch màu xanh..." /></td>
                       <td><input class="i" v-model="it.origin" :disabled="!canEdit" placeholder="THAILAND" /></td>
                       <td><input class="i" v-model="it.manufacturer" :disabled="!canEdit" placeholder="Tên NSX" /></td>
-                      <td v-if="curShipment.type !== 'domestic'"><input type="date" class="i" v-model="it.fromDate" :disabled="!canEdit" /></td>
-                      <td v-if="curShipment.type !== 'domestic'"><input type="date" class="i" v-model="it.toDate" :disabled="!canEdit" /></td>
+
                       <td v-if="curShipment.type !== 'domestic'"><input class="i" v-model="it.port" :disabled="!canEdit" placeholder="Cảng Cát Lái (HCM)" /></td>
                       <td><input class="i" v-model="it.weight" :disabled="!canEdit" placeholder="600" /></td>
                       <td><input class="i" v-model="it.weightUnit" :disabled="!canEdit" placeholder="Lít / Kg" /></td>
@@ -1098,6 +1101,15 @@
                       <span>{{ it.status === 'ok' ? '✅' : (it.status === 'error' ? '⚠️' : (it.status === 'received' ? '📥' : '⬜')) }}</span>
                       <span>{{ it.name }}</span>
                     </div>
+                    <div v-for="ri in ckRegInfo(it)" :key="ri.id" class="small" style="margin:2px 0 4px">
+                      <b>{{ ri.name }}</b> ·
+                      <span v-if="ri.mstn" class="badge green">MSTN: {{ ri.mstn }}</span>
+                      <span v-else class="badge red">Chưa có MSTN</span>
+                      <template v-if="ri.isTccs">
+                        <span v-if="ri.pub" class="badge green" style="margin-left:4px">✅ Đã công bố TCCS{{ ri.tccsDate ? ' ' + fmtDate(ri.tccsDate) : '' }}</span>
+                        <span v-else class="badge" style="margin-left:4px;background:#ffedd5;color:#c2410c">📢 Chưa công bố</span>
+                      </template>
+                    </div>
                     <div class="files">
                       <span v-for="(f, fi) in (it.files || [])" :key="f.id" class="file-chip">
                         <a href="#" @click.prevent="openAttachedFile(f)" :title="f.name">📎 <span>{{ f.name }}</span></a>
@@ -1122,7 +1134,7 @@
                     <div v-if="canEdit" class="status-seg no-print">
                       <button v-for="(stObj, stKey) in itemStatuses" :key="stKey"
                               :class="[{ on: it.status === stKey }, stObj.color]"
-                              @click="it.status = stKey">
+                              @click="setChecklistStatus(it, stKey)">
                         {{ stObj.label }}
                       </button>
                     </div>
@@ -1662,6 +1674,10 @@
                 ➜ Ngày hết hạn TCCS (+5 năm): <b>{{ fmtDate(tccsInfo(productModal).expiry) }}</b>
                 ({{ tccsInfo(productModal).label }})
               </div>
+              <label class="row" style="cursor:pointer;margin-top:6px;gap:6px">
+                <input type="checkbox" v-model="productModal.tccsPublished" />
+                <span>✅ Đã công bố TCCS</span>
+              </label>
             </div>
             <div class="field">
               <label class="f">Nhà sản xuất</label>
@@ -1671,6 +1687,10 @@
               <label class="f">Xuất xứ</label>
               <input class="i" v-model="productModal.origin" placeholder="THAILAND / VIỆT NAM..." />
             </div>
+            <div class="field" style="grid-column:1 / -1">
+              <label class="f">Đặc tính kỹ thuật</label>
+              <input class="i" v-model="productModal.spec" placeholder="VD: Dạng bột màu trắng ngà / Dung dịch màu xanh..." />
+            </div>
             <div class="field">
               <label class="f">Quy chuẩn kỹ thuật (QCVN)</label>
               <select class="i" v-model="productModal.regulationId">
@@ -1679,8 +1699,12 @@
               </select>
             </div>
             <div class="field">
-              <label class="f">Số hiệu TCCS / Ghi chú</label>
-              <input class="i" v-model="productModal.note" placeholder="VD: TCCS 01:2025/VNV" />
+              <label class="f">Mã TCCS công bố</label>
+              <input class="i" v-model="productModal.tccsCode" placeholder="VD: TCCS 01:2026/HYDROGLOWS" />
+            </div>
+            <div class="field">
+              <label class="f">Ghi chú</label>
+              <input class="i" v-model="productModal.note" placeholder="Ghi chú thêm (nếu có)" />
             </div>
           </div>
         </div>
