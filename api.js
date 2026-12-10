@@ -118,19 +118,19 @@ window.Api = (function () {
 
     var p1 = {
       id: Core.uid('pr'), companyId: vinova.id, mstn: '01-045678', name: 'BIO MAC',
-      form: 'Nhập khẩu', mstnDate: okPubDate, tccsDate: okPubDate,
+      form: 'Nhập khẩu', spec: 'Dung dịch màu xanh đậm, không mùi', mstnDate: okPubDate, tccsDate: okPubDate,
       manufacturer: 'Panomix Nutrisolution Co., Ltd.', origin: 'THAILAND',
       regulationId: qcvn97, note: 'TCCS 01:2025/VNV', notified: {}, updatedAt: Core.nowIso(), updatedBy: 'admin@demo', rev: 1
     };
     var p2 = {
       id: Core.uid('pr'), companyId: vinova.id, mstn: '01-019920', name: 'AQUA PROZYME',
-      form: 'Nhập khẩu', mstnDate: warnPubDate, tccsDate: warnPubDate,
+      form: 'Nhập khẩu', spec: 'Bột màu trắng ngà', mstnDate: warnPubDate, tccsDate: warnPubDate,
       manufacturer: 'BioTech Marine Co., Ltd.', origin: 'INDIA',
       regulationId: qcvn94, note: 'TCCS 04:2022/VNV', notified: {}, updatedAt: Core.nowIso(), updatedBy: 'admin@demo', rev: 1
     };
     var p3 = {
       id: Core.uid('pr'), companyId: hydro ? hydro.id : vinova.id, mstn: '02-008811', name: 'HYDRO MINERAL PLUS',
-      form: 'Sản xuất trong nước', mstnDate: expPubDate, tccsDate: expPubDate,
+      form: 'Sản xuất trong nước', spec: 'Dạng khoáng tạt hạt mịn', mstnDate: expPubDate, tccsDate: expPubDate,
       manufacturer: 'Hydroglows Việt Nam', origin: 'VIETNAM',
       regulationId: qcvn94, note: 'TCCS 02:2021/HDG', notified: {}, updatedAt: Core.nowIso(), updatedBy: 'admin@demo', rev: 1
     };

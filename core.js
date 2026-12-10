@@ -55,6 +55,14 @@ var Core = (function () {
   function norm(s) { return String(s || '').trim().toLowerCase(); }
   function fail(msg) { throw new Error(msg); }
 
+  /** Kiểm tra sản phẩm đã công bố TCCS chưa (tương thích dữ liệu cũ: có ngày tccsDate -> xem như đã công bố) */
+  function isTccsPublished(p) {
+    if (!p) return false;
+    if (p.tccsPublished === true || p.tccsPublished === 'true') return true;
+    if (p.tccsPublished === false || p.tccsPublished === 'false') return false;
+    return !!p.tccsDate;
+  }
+
   /** Thông tin hạn TCCS: hết hạn = ngày công bố + 5 năm; cảnh báo đỏ khi còn ≤ 3 tháng */
   function tccsInfo(p) {
     if (!p || !p.tccsDate) return { expiry: '', daysLeft: null, level: 'none', label: 'Chưa có ngày công bố' };
@@ -249,8 +257,15 @@ var Core = (function () {
     var p = prods.filter(function (x) { return x.companyId === s.companyId && norm(x.mstn) === norm(d.mstn); })[0];
     if (!p) p = { id: uid('pr'), companyId: s.companyId, rev: 0, notified: {} };
     p.mstn = d.mstn; p.name = p.name || name; p.form = p.form || d.form || 'Sản xuất trong nước';
+    if (s.items && s.items[0] && s.items[0].spec) p.spec = p.spec || s.items[0].spec;
     if (d.mstnDate) p.mstnDate = d.mstnDate;
     if (d.tccsDate) p.tccsDate = d.tccsDate;
+    var tccsDone = (s.checklist || []).some(function (g) {
+      return (g.items || []).some(function (it) {
+        return it.status === 'ok' && norm(it.name).indexOf('công bố tccs') >= 0;
+      });
+    });
+    if (d.tccsDate || tccsDone) p.tccsPublished = true;
     if (d.regulationId) p.regulationId = d.regulationId;
     p.updatedAt = nowIso(); p.updatedBy = user.email; p.rev = (p.rev || 0) + 1;
     store.put('Products', p);
@@ -284,7 +299,8 @@ var Core = (function () {
       me: user,
       settings: settings,
       companies: store.all('Companies').filter(function (c) { return canSeeCompany(user, c.id); }),
-      products: store.all('Products').filter(function (p) { return canSeeCompany(user, p.companyId); }),
+      products: store.all('Products').filter(function (p) { return canSeeCompany(user, p.companyId); })
+        .map(function (p) { p.tccsPublished = isTccsPublished(p); return p; }),
       shipments: store.all('Shipments').filter(function (s) { return canSeeCompany(user, s.companyId); })
         .map(function (s) { return viewShipment(user, s); }),
       regulations: store.all('Regulations'),
@@ -344,6 +360,7 @@ var Core = (function () {
     var old = x.id ? findById(store, 'Products', x.id) : null;
     checkRev(old, x);
     x.id = x.id || uid('pr');
+    x.tccsPublished = isTccsPublished(x);
     // đổi ngày công bố -> reset các mốc email đã gửi
     x.notified = (old && old.tccsDate === x.tccsDate) ? (old.notified || {}) : {};
     x.updatedAt = nowIso(); x.updatedBy = user.email; x.rev = (old ? Number(old.rev || 0) : 0) + 1;
@@ -608,6 +625,7 @@ var Core = (function () {
     ROLE_LEVEL: ROLE_LEVEL, ROLE_LABEL: ROLE_LABEL, TYPE_LABEL: TYPE_LABEL, ITEM_STATUS: ITEM_STATUS,
     uid: uid, nowIso: nowIso, today: today, parseDate: parseDate, addMonths: addMonths, addYears: addYears,
     daysBetween: daysBetween, fmtDate: fmtDate, clone: clone, norm: norm, tccsInfo: tccsInfo,
+    isTccsPublished: isTccsPublished,
     defaultSettings: defaultSettings, seed: seed, resolveUser: resolveUser, handle: handle,
     isDoneStage: isDoneStage, freshChecklist: freshChecklist,
     pendingTccsAlerts: pendingTccsAlerts, markNotified: markNotified
